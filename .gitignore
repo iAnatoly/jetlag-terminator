@@ -20,3 +20,10 @@ Thumbs.db
 *.log
 .vscode/
 .idea/
+
+# Swift / Xcode build artifacts
+apple/**/.build/
+apple/**/.swiftpm/
+*.xcodeproj/xcuserdata/
+*.xcworkspace/xcuserdata/
+DerivedData/

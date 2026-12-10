@@ -221,6 +221,12 @@ location /jt/assets/ {
 
 ---
 
+## Native iOS App & Apple Watch Widget
+
+A native **Swift 6 / SwiftUI / WidgetKit** version for **iOS 17+** and **watchOS 10+** (sharing a standalone `JetlagEngine` Swift Package across iPhone, Home/Lock Screen widgets, Apple Watch companion app, and Apple Watch Smart Stack / complications showing next adjustment steps) lives in [apple/README.md](apple/README.md).
+
+---
+
 ## Disclaimer
 
 Jetlag Terminator is an educational chronobiology planning tool based on published circadian rhythm research. It is not medical advice. Consult a healthcare professional before using melatonin or modifying sleep/fasting schedules if you have a medical condition, take prescription medications, or are pregnant.
