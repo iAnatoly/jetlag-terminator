@@ -24,6 +24,5 @@ Thumbs.db
 # Swift / Xcode build artifacts
 apple/**/.build/
 apple/**/.swiftpm/
-*.xcodeproj/xcuserdata/
-*.xcworkspace/xcuserdata/
+**/xcuserdata/
 DerivedData/

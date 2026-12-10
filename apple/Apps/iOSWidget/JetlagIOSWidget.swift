@@ -189,7 +189,7 @@ struct JetlagIOSWidgetView: View {
 
     private var lockScreenCircular: some View {
         let icon = entry.live.primaryCue?.category.sfSymbol ?? entry.live.upcomingSteps.first?.category.sfSymbol ?? "sun.max.fill"
-        Gauge(value: Double(entry.snapshot.adaptationPercent), in: 0...100) {
+        return Gauge(value: Double(entry.snapshot.adaptationPercent), in: 0...100) {
             Image(systemName: icon)
         } currentValueLabel: {
             Text("\(entry.snapshot.adaptationPercent)%")

@@ -449,6 +449,30 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
     public let cues: [CircadianCue]
     public let completedCueIds: [String]
 
+    public init(
+        updatedAt: Date,
+        tripName: String,
+        originIata: String,
+        destinationIata: String,
+        strategyBadge: String,
+        adaptationPercent: Int,
+        cbtMinDestLabel: String,
+        remainingShiftHours: Double,
+        cues: [CircadianCue],
+        completedCueIds: [String]
+    ) {
+        self.updatedAt = updatedAt
+        self.tripName = tripName
+        self.originIata = originIata
+        self.destinationIata = destinationIata
+        self.strategyBadge = strategyBadge
+        self.adaptationPercent = adaptationPercent
+        self.cbtMinDestLabel = cbtMinDestLabel
+        self.remainingShiftHours = remainingShiftHours
+        self.cues = cues
+        self.completedCueIds = completedCueIds
+    }
+
     public func liveState(at date: Date) -> LiveCircadianState {
         let completed = Set(completedCueIds)
         let active = cues

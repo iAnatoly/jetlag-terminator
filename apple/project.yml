@@ -47,12 +47,17 @@ targets:
       - path: Apps/iOSWidget
     entitlements:
       path: Shared/JetlagTerminator.entitlements
+    info:
+      path: Apps/iOSWidget/Info.plist
+      properties:
+        CFBundleDisplayName: Jetlag Widgets
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.toly.jetlagterminator.widgets
-        GENERATE_INFOPLIST_FILE: true
-        INFOPLIST_KEY_CFBundleDisplayName: Jetlag Widgets
-        INFOPLIST_KEY_NSExtension_NSExtensionPointIdentifier: com.apple.widgetkit-extension
     dependencies:
       - package: JetlagEngine
 
@@ -82,11 +87,16 @@ targets:
       - path: Apps/WatchWidget
     entitlements:
       path: Shared/JetlagTerminator.entitlements
+    info:
+      path: Apps/WatchWidget/Info.plist
+      properties:
+        CFBundleDisplayName: Next Steps
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.toly.jetlagterminator.watchkitapp.widgets
-        GENERATE_INFOPLIST_FILE: true
-        INFOPLIST_KEY_CFBundleDisplayName: Next Steps
-        INFOPLIST_KEY_NSExtension_NSExtensionPointIdentifier: com.apple.widgetkit-extension
     dependencies:
       - package: JetlagEngine
