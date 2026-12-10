@@ -779,60 +779,60 @@
   margin-bottom: 12px;
 }
 
-.flight-lookup-wrap {
-  position: relative;
-}
-
-.flight-lookup-row {
-  display: flex;
-  align-items: stretch;
-  gap: 8px;
-}
-
-.flight-suggestions {
-  position: absolute;
-  top: calc(100% + 4px);
-  left: 0;
-  right: 0;
-  z-index: 25;
-  background: var(--surface-strong);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-md);
-  padding: 6px;
-  box-shadow: 0 18px 42px rgba(0, 0, 0, 0.42);
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-}
-
-.flight-suggestion-item {
+.eta-bar {
+  margin-top: 10px;
+  padding: 9px 11px;
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  border: 1px solid var(--border);
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 8px 10px;
-  border-radius: var(--radius-sm);
-  border: none;
-  background: transparent;
-  text-align: left;
-  font-size: 0.82rem;
-  transition: background 140ms ease;
+  flex-wrap: wrap;
 }
 
-.flight-suggestion-item:hover,
-.flight-suggestion-item.active {
-  background: var(--accent-soft);
-}
-
-.flight-sugg-main {
+.eta-meta {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 7px;
+  flex-wrap: wrap;
+  font-size: 0.78rem;
 }
 
-.flight-sugg-route {
-  font-size: 0.76rem;
-  color: var(--text-secondary);
+.eta-dot {
+  color: var(--text-muted);
+}
+
+.eta-controls {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.dep-window-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+  margin-top: 3px;
+}
+
+.nonstop-picks {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.nonstop-chips {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
 }
 
 .flight-status-msg {
@@ -856,24 +856,6 @@
   background: rgba(245, 158, 11, 0.12);
   border: 1px solid rgba(245, 158, 11, 0.35);
   color: #f59e0b;
-}
-
-.live-api-box {
-  margin-top: 16px;
-  padding: 12px 14px;
-  border-radius: var(--radius-md);
-  background: var(--surface-subtle);
-  border: 1px dashed var(--border-strong);
-}
-
-@keyframes spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-
-.spin {
-  animation: spin 0.9s linear infinite;
 }
 
 .toggle-row {

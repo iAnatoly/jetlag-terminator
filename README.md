@@ -1,6 +1,6 @@
 # Jetlag Terminator
 
-**A 100% TypeScript, local-first circadian jet lag mitigation PWA** (works offline once loaded) engineered to go beyond Timeshifter with a 6-modality chronobiology engine, interactive biological phase visualizers, flight number lookup, real-time deviation recalibration, and free RFC 5545 `.ics` calendar export.
+**A 100% TypeScript, local-first circadian jet lag mitigation PWA** (works offline once loaded) engineered to go beyond Timeshifter with a 6-modality chronobiology engine, interactive biological phase visualizers, a great-circle distance & jet-stream ETA flight configurator, real-time deviation recalibration, and free RFC 5545 `.ics` calendar export.
 
 **Live Demo:** [https://toly.dev/jt/](https://toly.dev/jt/)
 
@@ -18,7 +18,7 @@ Most commercial jet lag apps lock schedules behind subscriptions, treat schedule
 | **Antidromic Protection** | Automatically compares advance vs. delay velocity (`~24.2h` human intrinsic τ) and routes `+10h/+11h` eastward flights via faster westward delay | Often hidden or opaque |
 | **Short-Trip Mode** | Auto-detects ≤60h round trips across 4+ zones and switches to **Stay on Home Time** light shielding | Partial / manual |
 | **Real-Time Recalibration** | Log missed light, unexpected bright light, or shifted sleep on any day to re-simulate every downstream day | Static once generated |
-| **Flight Number Lookup** | Instant offline schedule directory + optional live AeroDataBox / AviationStack API integration | Flight search only |
+| **Flight Configurator** | Instant great-circle distance + jet-stream ETA auto-arrival, `±15m` duration nudge, departure presets, and offline nonstop quick-picks (zero API keys) | Flight search only |
 | **Circadian Visualization** | Interactive SVG `CBTmin` & `DLMO` migration curves + Khalsa et al. Light PRC diagram | Timeline list only |
 | **Privacy & Calendar Export** | 100% client-side, zero account/tracking, free RFC 5545 `.ics` export | Account + paywall |
 
@@ -29,7 +29,7 @@ Most commercial jet lag apps lock schedules behind subscriptions, treat schedule
 ```mermaid
 flowchart LR
   subgraph Inputs["User Inputs (Local Only)"]
-    A["Trip Itinerary\n(Presets · Multi-Leg · Flight # Lookup)"]
+    A["Trip Itinerary\n(Presets · Multi-Leg · Distance + Wind ETA)"]
     B["Chronotype & Preferences\n(Bed/Wake · 6 Modalities)"]
     C["Real-World Deviations\n(Missed Light · Antidromic Exposure)"]
   end
@@ -86,7 +86,7 @@ flowchart LR
     │   ├── types.ts             # Strict domain types
     │   ├── timezone.ts          # Zero-dep IANA Intl utilities & DST gap monotonicity
     │   ├── circadian.ts         # Chronobiology model, cue generator, live state ranker
-    │   ├── flightLookup.ts      # Offline directory + optional AeroDataBox/AviationStack
+    │   ├── flightEstimate.ts    # Haversine distance & jet-stream block-time ETA calculator
     │   ├── icsExport.ts         # RFC 5545 calendar generator with UTF-8 byte folding
     │   └── circadian.test.ts    # Vitest regression suite (21 tests)
     ├── storage/
@@ -99,7 +99,7 @@ flowchart LR
         ├── NowCard.tsx          # Active biological cue hero, alignment metrics, actions
         ├── TimelineView.tsx     # Day strip, 24h visual band, dual-clock cue cards
         ├── PhaseVisualizer.tsx  # Interactive SVG CBTmin/DLMO & Khalsa Light PRC charts
-        ├── TripPlanner.tsx      # Presets, flight # lookup + autocomplete, chronotype panel
+        ├── TripPlanner.tsx      # Presets, distance/wind ETA configurator, nonstop quick-picks
         ├── RecalibrateModal.tsx # Accessible Escape/focus-managed deviation logger
         ├── ScienceView.tsx      # Personalized chronobiology model brief
         ├── RouteFooter.tsx      # Internal route guides & expandable FAQ
@@ -146,13 +146,14 @@ A jet lag app used during an evening Avoid-Light window should not blast the tra
 - **`dusk`**: Low-melanopic obsidian-plum with warm cream typography (`#120e16`) during Avoid-Light and Melatonin windows.
 - **`night`**: Deep tranquil midnight slate (`#090d16`) during Core Sleep windows.
 
-### 5. Flight Number Lookup & Live API Integration
-- **Instant Offline Directory:** [src/data/flights.ts](src/data/flights.ts) includes curated schedules for `SFO ↔ ZRH`, `SFO ↔ NYC (JFK/EWR)`, and major global long-haul hubs with keyboard-accessible autocomplete and IATA/ICAO normalization (`lx0039` → `LX 39`, `swr39` → `SWR 39`).
-- **Optional Live API:** [src/engine/flightLookup.ts](src/engine/flightLookup.ts) supports user-supplied **AeroDataBox (RapidAPI)** or **AviationStack** keys for worldwide schedules, with `AbortController` + per-leg monotonic sequence guards to eliminate race conditions, clean HTTP `204` / HTTP `200` error-body handling, and automatic airport timezone capture for unlisted IATA codes.
+### 5. Great-Circle Distance & Jet-Stream ETA Configurator
+Rather than requiring users to sign up for third-party aviation API keys, [src/engine/flightEstimate.ts](src/engine/flightEstimate.ts) calculates realistic gate-to-gate block times directly in the browser for any airport pair worldwide:
+- Computes exact Haversine great-circle distance (`km` / `mi`) from airport coordinates in [src/data/airports.ts](src/data/airports.ts).
+- Applies distance-scaled commercial jet cruise speed (`760–895 km/h`), climb/descent/taxi overhead (`25–35 min`), and a latitude-aware **mid-latitude jet-stream headwind/tailwind model** (eastbound flights faster, westbound flights slower).
+- Auto-computes destination local arrival time & date (handling DST and date-line `+1d` crossings), with quick departure-window pills (`Morning`, `Afternoon`, `Red-Eye`), `±15m` duration fine-tuning, manual arrival override, and 1-click **Common Nonstops** chips from [src/data/flights.ts](src/data/flights.ts) when matching popular routes.
 
 ### 6. Privacy, Security & Data Resilience
-- **100% Local-First & Zero Third-Party Requests by Default:** All fonts (`Instrument Serif`, `Inter`, `JetBrains Mono`) are self-hosted via `@fontsource/*` with zero external CDN/Google Fonts requests, zero analytics, zero cookies, and zero backend storage of travel itineraries or health schedules. External network requests occur **only** if you explicitly configure and invoke a live flight API lookup.
-- **Memory-Only API Key Isolation:** Optional flight API keys are kept strictly in React component memory—never written to `localStorage` or `sessionStorage`, cleared automatically on page reload or tab close, transmitted with `cache: 'no-store'`, `credentials: 'omit'`, and `referrerPolicy: 'no-referrer'`, and redacted from error messages.
+- **100% Local-First & Zero External Network Calls:** All fonts (`Instrument Serif`, `Inter`, `JetBrains Mono`) are self-hosted via `@fontsource/*`, and all flight ETA, timezone, and chronobiology calculations execute locally—zero API keys, zero third-party CDNs, zero analytics, zero cookies, and zero backend data transmission.
 - **Defensive Persistence & Error Boundary:** [src/storage/persistence.ts](src/storage/persistence.ts) validates and sanitizes every field on load (enum whitelists, safe ASCII identifier checks blocking prototype keys like `__proto__`/`constructor`, finite numeric bounds, array size caps, valid ISO dates), backed by a top-level [ErrorBoundary.tsx](src/components/ErrorBoundary.tsx).
 - **RFC 5545 Compliant `.ics` Export:** [src/engine/icsExport.ts](src/engine/icsExport.ts) strips C0 control characters and Unicode line breaks, sanitizes text/UIDs, deduplicates multi-day flight blocks, folds lines strictly at ≤75 UTF-8 octets without splitting multi-byte characters/emoji, and defers `URL.revokeObjectURL` for iOS Safari PWA compatibility.
 
@@ -194,7 +195,7 @@ add_header X-Content-Type-Options "nosniff" always;
 add_header X-Frame-Options "DENY" always;
 add_header Referrer-Policy "no-referrer" always;
 add_header Permissions-Policy "geolocation=(), microphone=(), camera=()" always;
-add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://aerodatabox.p.rapidapi.com https://api.aviationstack.com; object-src 'none'; base-uri 'self'; frame-ancestors 'none'" always;
+add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'" always;
 
 location = /jt {
     return 301 /jt/;

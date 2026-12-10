@@ -6,7 +6,6 @@ import {
   getRouteHref,
 } from './data/seoRoutes';
 import { generateProtocol, getLiveCircadianState } from './engine/circadian';
-import type { FlightApiConfig } from './engine/flightLookup';
 import { downloadIcsFile } from './engine/icsExport';
 import type {
   CircadianAtmosphere,
@@ -80,11 +79,6 @@ export function App({ initialRouteSlug, initialNowMs }: AppProps = {}) {
   const [appState, setAppState] = useState<PersistedAppState>(() =>
     buildInitialState(resolvedSlug, bootNow),
   );
-  // Flight API key stays strictly in React memory — never persisted to localStorage or sessionStorage
-  const [flightApiConfig, setFlightApiConfig] = useState<FlightApiConfig>({
-    provider: 'none',
-    apiKey: '',
-  });
   const [activeTab, setActiveTab] = useState<ActiveTab>(initialRoute.defaultTab);
   const [atmosphereMode, setAtmosphereMode] = useState<'auto' | CircadianAtmosphere>('auto');
   const [previewCueId, setPreviewCueId] = useState<string | null>(null);
@@ -97,7 +91,7 @@ export function App({ initialRouteSlug, initialNowMs }: AppProps = {}) {
     return () => window.clearInterval(id);
   }, []);
 
-  // Persist to localStorage / sessionStorage
+  // Persist to localStorage
   useEffect(() => {
     saveAppState(appState);
   }, [appState]);
@@ -202,10 +196,6 @@ export function App({ initialRouteSlug, initialNowMs }: AppProps = {}) {
     setAppState((prev) => ({ ...prev, profile }));
   };
 
-  const handleChangeFlightApiConfig = (nextConfig: FlightApiConfig) => {
-    setFlightApiConfig(nextConfig);
-  };
-
   const handleSelectPreset = (presetId: string) => {
     const template = PRESET_TRIPS.find((p) => p.id === presetId);
     if (!template) return;
@@ -251,7 +241,6 @@ export function App({ initialRouteSlug, initialNowMs }: AppProps = {}) {
 
   const handleResetAll = () => {
     setAppState(getDefaultAppState());
-    setFlightApiConfig({ provider: 'none', apiKey: '' });
     setPreviewCueId(null);
     setSelectedDayIndex(0);
     setAtmosphereMode('auto');
@@ -322,11 +311,9 @@ export function App({ initialRouteSlug, initialNowMs }: AppProps = {}) {
             trip={appState.trip}
             profile={appState.profile}
             use24hClock={appState.use24hClock}
-            flightApiConfig={flightApiConfig}
             scheduleWarnings={plan.scheduleWarnings}
             onUpdateTrip={handleUpdateTrip}
             onChangeProfile={handleChangeProfile}
-            onChangeFlightApiConfig={handleChangeFlightApiConfig}
             onSelectPreset={handleSelectPreset}
             onResetAll={handleResetAll}
             onViewTimeline={() => setActiveTab('timeline')}

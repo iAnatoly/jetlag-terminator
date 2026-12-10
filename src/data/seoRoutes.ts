@@ -30,7 +30,7 @@ export const SEO_FAQS: SeoFaqItem[] = [
   {
     question: 'How is Jetlag Terminator better than Timeshifter?',
     answer:
-      'Jetlag Terminator is 100% free with no subscription or account required, runs offline-first in your browser, and models 6 circadian zeitgebers (bright light PRC, low-dose 0.5 mg melatonin, caffeine adenosine cutoffs, strategic power naps, peripheral meal/fasting anchors, and exercise PRC windows). It also includes live flight number lookup, interactive CBTmin/DLMO curves, real-time deviation recalibration, and free .ics calendar export.',
+      'Jetlag Terminator is 100% free with no subscription or account required, runs locally in your browser with zero external API keys, and models 6 circadian zeitgebers (bright light PRC, low-dose 0.5 mg melatonin, caffeine adenosine cutoffs, strategic power naps, peripheral meal/fasting anchors, and exercise PRC windows). It also includes great-circle distance + jet-stream ETA estimation, interactive CBTmin/DLMO curves, real-time deviation recalibration, and free .ics calendar export.',
   },
   {
     question: 'Should I take 0.5 mg or 3 mg of melatonin for jet lag?',
@@ -63,11 +63,11 @@ export const SEO_ROUTES: SeoRouteDefinition[] = [
     navTag: 'Full Circadian Planner',
     title: 'Jetlag Terminator — Free Science-Backed Circadian Jetlag Mitigation App',
     description:
-      'Free, offline-first circadian jet lag mitigation app better than Timeshifter. Personalized bright light PRC, 0.5 mg melatonin, caffeine, meal fasting, exercise, flight lookup, live recalibration, and .ics calendar export.',
+      'Free, local-first circadian jet lag mitigation app better than Timeshifter. Personalized bright light PRC, 0.5 mg melatonin, caffeine, meal fasting, exercise, auto distance ETA flight configurator, live recalibration, and .ics calendar export.',
     keywords:
       'jet lag app, free timeshifter alternative, circadian rhythm calculator, jetlag mitigation, light therapy jet lag, melatonin timing jet lag, CBTmin, DLMO',
     seoIntro:
-      'Plan zero-paywall, chronobiology-backed jet lag protocols with flight number lookup, interactive CBTmin & DLMO phase curves, real-time deviation recalibration, and free .ics calendar export.',
+      'Plan zero-paywall, chronobiology-backed jet lag protocols with great-circle distance ETA calculation, interactive CBTmin & DLMO phase curves, real-time deviation recalibration, and free .ics calendar export.',
   },
   {
     slug: 'sfo-to-zurich',
@@ -133,7 +133,7 @@ export const SEO_ROUTES: SeoRouteDefinition[] = [
     navTag: '6-Modality Science',
     title: 'Free Timeshifter Alternative — 6-Modality Circadian Engine | Jetlag Terminator',
     description:
-      'Looking for a free Timeshifter alternative? Jetlag Terminator adds meal fasting clocks, exercise PRC windows, live flight number lookup, interactive CBTmin/DLMO curves, real-time recalibration, and free .ics export.',
+      'Looking for a free Timeshifter alternative? Jetlag Terminator adds meal fasting clocks, exercise PRC windows, great-circle distance + jet-stream ETA estimation, interactive CBTmin/DLMO curves, real-time recalibration, and free .ics export.',
     keywords:
       'free timeshifter alternative, better than timeshifter, jet lag app without subscription, open circadian jet lag planner',
     seoIntro:
@@ -218,7 +218,7 @@ export function buildSeoHeadTags(route: SeoRouteDefinition): string {
       '6-modality circadian engine (light PRC, melatonin, caffeine, naps, meal fasting, exercise)',
       'Automatic phase advance vs phase delay antidromic protection',
       'Short-trip Stay on Home Time mode',
-      'Flight number schedule lookup and live API support',
+      'Great-circle distance and jet-stream ETA flight configurator with offline nonstop quick-picks',
       'Dynamic real-time deviation recalibration',
       'Interactive CBTmin and DLMO circadian phase visualizer',
       'Free RFC 5545 .ics calendar export with offline-first privacy',

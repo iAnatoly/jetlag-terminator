@@ -1,35 +1,35 @@
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import {
   AlertTriangle,
-  CheckCircle2,
-  Globe,
-  Loader2,
+  ArrowLeftRight,
+  Clock,
+  Minus,
   Plane,
   Plus,
   RotateCcw,
-  Search,
+  Sparkles,
   Trash2,
+  Wind,
 } from 'lucide-react';
 import { AIRPORTS, findAirport, getAirport, PRESET_TRIPS } from '../data/airports';
 import {
-  FLIGHT_DIRECTORY,
-  searchLocalFlights,
+  findFlightsForRoute,
   type FlightScheduleRecord,
 } from '../data/flights';
 import { computeBaselineMarkers, computeDailyShiftRates } from '../engine/circadian';
 import {
-  lookupFlight,
-  type FlightApiConfig,
-  type LiveFlightApiProvider,
-} from '../engine/flightLookup';
+  computeArrivalLocal,
+  estimateFlight,
+  getLegDurationMinutes,
+} from '../engine/flightEstimate';
 import {
   addCalendarDays,
+  diffCalendarDays,
   formatDateInZone,
+  formatDuration,
   formatFractionalHour,
-  hoursToMs,
   isValidLocalIso,
   safeLocalIsoToUtcMs,
-  utcMsToLocalIso,
 } from '../engine/timezone';
 import type {
   Chronotype,
@@ -43,25 +43,15 @@ interface TripPlannerProps {
   trip: TripConfig;
   profile: UserProfile;
   use24hClock: boolean;
-  flightApiConfig: FlightApiConfig;
   scheduleWarnings: string[];
   onUpdateTrip: (
     updater: (prev: TripConfig) => TripConfig,
     options?: { resetProgress?: boolean },
   ) => void;
   onChangeProfile: (next: UserProfile) => void;
-  onChangeFlightApiConfig: (next: FlightApiConfig) => void;
   onSelectPreset: (presetId: string) => void;
   onResetAll: () => void;
   onViewTimeline: () => void;
-}
-
-interface LegLookupStatus {
-  loading: boolean;
-  message?: string;
-  warning?: string;
-  isError?: boolean;
-  source?: string;
 }
 
 const CHRONOTYPES: { id: Chronotype; label: string; desc: string }[] = [
@@ -70,6 +60,12 @@ const CHRONOTYPES: { id: Chronotype; label: string; desc: string }[] = [
   { id: 'intermediate', label: 'Balanced', desc: 'Typical clock' },
   { id: 'moderate-late', label: 'Mild Owl', desc: 'Evening lean' },
   { id: 'late', label: 'Night Owl', desc: 'Late peak' },
+];
+
+const DEPARTURE_WINDOWS: { label: string; time: string }[] = [
+  { label: 'Morning', time: '08:30' },
+  { label: 'Afternoon', time: '13:30' },
+  { label: 'Red-Eye', time: '19:30' },
 ];
 
 function hourToTimeInput(hour: number): string {
@@ -94,15 +90,22 @@ function buildTripName(legs: FlightLeg[], fallback: string): string {
   const origin = getAirport(first.fromIata, first.fromTimeZone, first.fromCity);
 
   if (legs.length >= 2 && last.toIata === first.fromIata) {
-    // Find longest-stay primary destination for multi-leg connecting round trips
     let primaryIdx = 0;
     let longestStay = -Infinity;
     const now = Date.now();
     for (let i = 0; i < legs.length - 1; i++) {
       const a = legs[i]!;
       const b = legs[i + 1]!;
-      const arrA = safeLocalIsoToUtcMs(a.arrivalLocal, getAirport(a.toIata, a.toTimeZone).timeZone, now);
-      const depB = safeLocalIsoToUtcMs(b.departureLocal, getAirport(b.fromIata, b.fromTimeZone).timeZone, now);
+      const arrA = safeLocalIsoToUtcMs(
+        a.arrivalLocal,
+        getAirport(a.toIata, a.toTimeZone).timeZone,
+        now,
+      );
+      const depB = safeLocalIsoToUtcMs(
+        b.departureLocal,
+        getAirport(b.fromIata, b.fromTimeZone).timeZone,
+        now,
+      );
       if (depB - arrA > longestStay) {
         longestStay = depB - arrA;
         primaryIdx = i;
@@ -121,11 +124,9 @@ export function TripPlanner({
   trip,
   profile,
   use24hClock,
-  flightApiConfig,
   scheduleWarnings,
   onUpdateTrip,
   onChangeProfile,
-  onChangeFlightApiConfig,
   onSelectPreset,
   onResetAll,
   onViewTimeline,
@@ -133,28 +134,19 @@ export function TripPlanner({
   const baseline = computeBaselineMarkers(profile);
   const rates = computeDailyShiftRates(profile);
 
-  const [lookupStatus, setLookupStatus] = useState<Record<string, LegLookupStatus>>({});
-  const [flightDrafts, setFlightDrafts] = useState<Record<string, string>>({});
   const [dateTimeDrafts, setDateTimeDrafts] = useState<Record<string, string>>({});
-  const [focusedLegId, setFocusedLegId] = useState<string | null>(null);
-  const [activeSuggestionIdx, setActiveSuggestionIdx] = useState<number>(-1);
-  const [showApiSettings, setShowApiSettings] = useState<boolean>(false);
 
-  const lookupSeqRef = useRef<Map<string, number>>(new Map());
-  const abortMapRef = useRef<Map<string, AbortController>>(new Map());
-  const blurTimerRef = useRef<number | null>(null);
-
-  useEffect(() => {
-    const aborts = abortMapRef.current;
-    return () => {
-      if (blurTimerRef.current !== null) {
-        window.clearTimeout(blurTimerRef.current);
+  const clearLegDrafts = (legId: string) => {
+    setDateTimeDrafts((prev) => {
+      if (!Object.hasOwn(prev, `${legId}:dep`) && !Object.hasOwn(prev, `${legId}:arr`)) {
+        return prev;
       }
-      for (const ctrl of aborts.values()) {
-        ctrl.abort();
-      }
-    };
-  }, []);
+      const next = { ...prev };
+      delete next[`${legId}:dep`];
+      delete next[`${legId}:arr`];
+      return next;
+    });
+  };
 
   const updateLeg = (
     legId: string,
@@ -178,149 +170,167 @@ export function TripPlanner({
     );
   };
 
-  const applyDirectoryFlight = (leg: FlightLeg, record: FlightScheduleRecord) => {
-    const depDate =
-      leg.departureLocal.slice(0, 10) ||
-      formatDateInZone(Date.now() + 2 * 86_400_000, getAirport(record.fromIata).timeZone);
-    const arrDate = addCalendarDays(depDate, record.arrivalDayOffset);
-
-    setFlightDrafts((prev) => {
-      const next = { ...prev };
-      delete next[leg.id];
-      return next;
-    });
-    setDateTimeDrafts((prev) => {
-      const next = { ...prev };
-      delete next[`${leg.id}:dep`];
-      delete next[`${leg.id}:arr`];
-      return next;
-    });
-
-    updateLeg(
-      leg.id,
-      {
-        flightNumber: record.flightNumber,
-        airline: record.airline,
-        aircraft: record.aircraft,
-        fromIata: record.fromIata,
-        toIata: record.toIata,
-        fromTimeZone: undefined,
-        toTimeZone: undefined,
-        fromCity: undefined,
-        toCity: undefined,
-        departureLocal: `${depDate}T${record.depTimeLocal}`,
-        arrivalLocal: `${arrDate}T${record.arrTimeLocal}`,
-      },
-      false,
+  const handleAirportChange = (
+    leg: FlightLeg,
+    field: 'fromIata' | 'toIata',
+    nextIata: string,
+  ) => {
+    const nextFromIata = field === 'fromIata' ? nextIata : leg.fromIata;
+    const nextToIata = field === 'toIata' ? nextIata : leg.toIata;
+    const fromAirport = getAirport(nextFromIata);
+    const toAirport = getAirport(nextToIata);
+    const estimate = estimateFlight(fromAirport, toAirport);
+    const nextArrival = computeArrivalLocal(
+      fromAirport,
+      toAirport,
+      leg.departureLocal,
+      estimate.durationMinutes,
     );
-    setFocusedLegId(null);
-    setActiveSuggestionIdx(-1);
-    setLookupStatus((prev) => ({
-      ...prev,
-      [leg.id]: {
-        loading: false,
-        message: `Loaded ${record.airline} ${record.flightNumber} (${record.aircraft}) · ${record.fromIata} → ${record.toIata} · ${record.durationLabel}`,
-        source: 'Schedule Directory',
-      },
-    }));
+
+    clearLegDrafts(leg.id);
+    updateLeg(leg.id, {
+      fromIata: nextFromIata,
+      toIata: nextToIata,
+      fromTimeZone: undefined,
+      toTimeZone: undefined,
+      fromCity: undefined,
+      toCity: undefined,
+      arrivalLocal: nextArrival,
+      flightNumber: undefined,
+      airline: undefined,
+      aircraft: undefined,
+    });
   };
 
-  const handleLookupFlight = async (leg: FlightLeg) => {
-    const code = (flightDrafts[leg.id] ?? leg.flightNumber ?? '').trim();
+  const handleSwapAirports = (leg: FlightLeg) => {
+    const fromAirport = getAirport(leg.toIata);
+    const toAirport = getAirport(leg.fromIata);
+    const estimate = estimateFlight(fromAirport, toAirport);
+    const nextArrival = computeArrivalLocal(
+      fromAirport,
+      toAirport,
+      leg.departureLocal,
+      estimate.durationMinutes,
+    );
+
+    clearLegDrafts(leg.id);
+    updateLeg(leg.id, {
+      fromIata: leg.toIata,
+      toIata: leg.fromIata,
+      fromTimeZone: undefined,
+      toTimeZone: undefined,
+      fromCity: undefined,
+      toCity: undefined,
+      arrivalLocal: nextArrival,
+      flightNumber: undefined,
+      airline: undefined,
+      aircraft: undefined,
+    });
+  };
+
+  const handleApplyAutoEta = (leg: FlightLeg) => {
+    const fromAirport = getAirport(leg.fromIata, leg.fromTimeZone, leg.fromCity);
+    const toAirport = getAirport(leg.toIata, leg.toTimeZone, leg.toCity);
+    const estimate = estimateFlight(fromAirport, toAirport);
+    const nextArrival = computeArrivalLocal(
+      fromAirport,
+      toAirport,
+      leg.departureLocal,
+      estimate.durationMinutes,
+    );
+
+    clearLegDrafts(leg.id);
+    updateLeg(leg.id, {
+      arrivalLocal: nextArrival,
+      flightNumber: undefined,
+      airline: undefined,
+      aircraft: undefined,
+    });
+  };
+
+  const handleNudgeDuration = (leg: FlightLeg, deltaMinutes: number) => {
+    const fromAirport = getAirport(leg.fromIata, leg.fromTimeZone, leg.fromCity);
+    const toAirport = getAirport(leg.toIata, leg.toTimeZone, leg.toCity);
+    const currentMin =
+      getLegDurationMinutes(leg.fromIata, leg.toIata, leg.departureLocal, leg.arrivalLocal) ??
+      estimateFlight(fromAirport, toAirport).durationMinutes;
+    const nextMin = Math.max(45, Math.min(24 * 60, currentMin + deltaMinutes));
+    const nextArrival = computeArrivalLocal(fromAirport, toAirport, leg.departureLocal, nextMin);
+
+    clearLegDrafts(leg.id);
+    updateLeg(leg.id, { arrivalLocal: nextArrival });
+  };
+
+  const handleDepartureWindowPreset = (leg: FlightLeg, timeHHmm: string) => {
+    const fromAirport = getAirport(leg.fromIata, leg.fromTimeZone, leg.fromCity);
+    const toAirport = getAirport(leg.toIata, leg.toTimeZone, leg.toCity);
     const depDate =
       leg.departureLocal.slice(0, 10) ||
-      formatDateInZone(Date.now() + 2 * 86_400_000, 'America/Los_Angeles');
+      formatDateInZone(Date.now() + 2 * 86_400_000, fromAirport.timeZone);
+    const nextDep = `${depDate}T${timeHHmm}`;
+    const durationMin =
+      getLegDurationMinutes(leg.fromIata, leg.toIata, leg.departureLocal, leg.arrivalLocal) ??
+      estimateFlight(fromAirport, toAirport).durationMinutes;
+    const nextArrival = computeArrivalLocal(fromAirport, toAirport, nextDep, durationMin);
 
-    // Cancel any in-flight request for this leg & bump sequence number
-    abortMapRef.current.get(leg.id)?.abort();
-    const controller = new AbortController();
-    abortMapRef.current.set(leg.id, controller);
-    const seq = (lookupSeqRef.current.get(leg.id) ?? 0) + 1;
-    lookupSeqRef.current.set(leg.id, seq);
+    clearLegDrafts(leg.id);
+    updateLeg(leg.id, {
+      departureLocal: nextDep,
+      arrivalLocal: nextArrival,
+    });
+  };
 
-    setLookupStatus((prev) => ({
-      ...prev,
-      [leg.id]: { loading: true },
-    }));
-    setFocusedLegId(null);
-    setActiveSuggestionIdx(-1);
+  const handleApplyNonstop = (leg: FlightLeg, record: FlightScheduleRecord) => {
+    const fromAirport = getAirport(record.fromIata);
+    const depDate =
+      leg.departureLocal.slice(0, 10) ||
+      formatDateInZone(Date.now() + 2 * 86_400_000, fromAirport.timeZone);
+    const arrDate = addCalendarDays(depDate, record.arrivalDayOffset);
 
-    try {
-      const { result, warning } = await lookupFlight(
-        code,
-        depDate,
-        flightApiConfig,
-        controller.signal,
-      );
+    clearLegDrafts(leg.id);
+    updateLeg(leg.id, {
+      fromIata: record.fromIata,
+      toIata: record.toIata,
+      flightNumber: record.flightNumber,
+      airline: record.airline,
+      aircraft: record.aircraft,
+      departureLocal: `${depDate}T${record.depTimeLocal}`,
+      arrivalLocal: `${arrDate}T${record.arrTimeLocal}`,
+    });
+  };
 
-      // Ignore stale responses if a newer lookup was started
-      if (lookupSeqRef.current.get(leg.id) !== seq) return;
+  const handleDateTimeChange = (
+    leg: FlightLeg,
+    field: 'departureLocal' | 'arrivalLocal',
+    rawValue: string,
+  ) => {
+    const key = `${leg.id}:${field === 'departureLocal' ? 'dep' : 'arr'}`;
+    if (!isValidLocalIso(rawValue)) {
+      setDateTimeDrafts((prev) => ({ ...prev, [key]: rawValue }));
+      return;
+    }
 
-      if (result) {
-        setFlightDrafts((prev) => {
-          const next = { ...prev };
-          delete next[leg.id];
-          return next;
-        });
-        setDateTimeDrafts((prev) => {
-          const next = { ...prev };
-          delete next[`${leg.id}:dep`];
-          delete next[`${leg.id}:arr`];
-          return next;
-        });
-
-        updateLeg(
-          leg.id,
-          {
-            flightNumber: result.flightNumber,
-            airline: result.airline,
-            aircraft: result.aircraft,
-            fromIata: result.fromIata,
-            toIata: result.toIata,
-            fromTimeZone: result.fromTimeZone,
-            toTimeZone: result.toTimeZone,
-            fromCity: result.fromCity,
-            toCity: result.toCity,
-            departureLocal: result.departureLocal,
-            arrivalLocal: result.arrivalLocal,
-          },
-          false,
-        );
-        setLookupStatus((prev) => ({
-          ...prev,
-          [leg.id]: {
-            loading: false,
-            message: `Loaded ${result.airline} ${result.flightNumber}${result.aircraft ? ` (${result.aircraft})` : ''} · ${result.fromIata} → ${result.toIata}${result.durationLabel ? ` · ${result.durationLabel}` : ''}`,
-            warning,
-            source:
-              result.source === 'directory'
-                ? 'Schedule Directory'
-                : result.source === 'aerodatabox'
-                  ? 'AeroDataBox Live'
-                  : 'AviationStack Live',
-          },
-        }));
-      } else {
-        setLookupStatus((prev) => ({
-          ...prev,
-          [leg.id]: {
-            loading: false,
-            isError: true,
-            message: warning ?? 'Flight not found.',
-          },
-        }));
+    const cleanIso = rawValue.slice(0, 16);
+    setDateTimeDrafts((prev) => {
+      const next = { ...prev };
+      delete next[key];
+      if (field === 'departureLocal') {
+        delete next[`${leg.id}:arr`];
       }
-    } catch (err) {
-      if (err instanceof DOMException && err.name === 'AbortError') return;
-      if (lookupSeqRef.current.get(leg.id) !== seq) return;
-      setLookupStatus((prev) => ({
-        ...prev,
-        [leg.id]: {
-          loading: false,
-          isError: true,
-          message: err instanceof Error ? err.message : 'Flight lookup failed.',
-        },
-      }));
+      return next;
+    });
+
+    if (field === 'departureLocal') {
+      // Shift arrival automatically using current duration (or great-circle ETA)
+      const fromAirport = getAirport(leg.fromIata, leg.fromTimeZone, leg.fromCity);
+      const toAirport = getAirport(leg.toIata, leg.toTimeZone, leg.toCity);
+      const durationMin =
+        getLegDurationMinutes(leg.fromIata, leg.toIata, leg.departureLocal, leg.arrivalLocal) ??
+        estimateFlight(fromAirport, toAirport).durationMinutes;
+      const nextArrival = computeArrivalLocal(fromAirport, toAirport, cleanIso, durationMin);
+      updateLeg(leg.id, { departureLocal: cleanIso, arrivalLocal: nextArrival });
+    } else {
+      updateLeg(leg.id, { arrivalLocal: cleanIso });
     }
   };
 
@@ -333,34 +343,29 @@ export function TripPlanner({
       const fromAirport = getAirport(fromIata, last?.toTimeZone, last?.toCity);
       const toAirport = getAirport(toIata, first?.fromTimeZone, first?.fromCity);
 
-      // Default return/next leg 4 days after previous arrival so it never departs before landing
       const prevArrDate =
         last?.arrivalLocal.slice(0, 10) ||
         formatDateInZone(Date.now() + 2 * 86_400_000, fromAirport.timeZone);
       const nextDepDate = addCalendarDays(prevArrDate, 4);
 
-      // Auto-populate with a real matching return flight from directory if available
-      const matchingDir = FLIGHT_DIRECTORY.find(
-        (f) => f.fromIata === fromIata && f.toIata === toIata,
-      );
-
+      const matchingNonstop = findFlightsForRoute(fromIata, toIata)[0];
       let newLeg: FlightLeg;
-      if (matchingDir) {
-        const arrDate = addCalendarDays(nextDepDate, matchingDir.arrivalDayOffset);
+
+      if (matchingNonstop) {
+        const arrDate = addCalendarDays(nextDepDate, matchingNonstop.arrivalDayOffset);
         newLeg = {
           id: `leg-${Date.now()}`,
-          fromIata: matchingDir.fromIata,
-          toIata: matchingDir.toIata,
-          departureLocal: `${nextDepDate}T${matchingDir.depTimeLocal}`,
-          arrivalLocal: `${arrDate}T${matchingDir.arrTimeLocal}`,
-          flightNumber: matchingDir.flightNumber,
-          airline: matchingDir.airline,
-          aircraft: matchingDir.aircraft,
+          fromIata: matchingNonstop.fromIata,
+          toIata: matchingNonstop.toIata,
+          departureLocal: `${nextDepDate}T${matchingNonstop.depTimeLocal}`,
+          arrivalLocal: `${arrDate}T${matchingNonstop.arrTimeLocal}`,
+          flightNumber: matchingNonstop.flightNumber,
+          airline: matchingNonstop.airline,
+          aircraft: matchingNonstop.aircraft,
         };
       } else {
         const depIso = `${nextDepDate}T11:00`;
-        const depMs = safeLocalIsoToUtcMs(depIso, fromAirport.timeZone, Date.now() + 5 * 86_400_000);
-        const estArrMs = depMs + hoursToMs(8);
+        const estimate = estimateFlight(fromAirport, toAirport);
         newLeg = {
           id: `leg-${Date.now()}`,
           fromIata,
@@ -368,8 +373,12 @@ export function TripPlanner({
           fromTimeZone: last?.toTimeZone,
           toTimeZone: first?.fromTimeZone,
           departureLocal: depIso,
-          arrivalLocal: utcMsToLocalIso(estArrMs, toAirport.timeZone),
-          flightNumber: '',
+          arrivalLocal: computeArrivalLocal(
+            fromAirport,
+            toAirport,
+            depIso,
+            estimate.durationMinutes,
+          ),
         };
       }
 
@@ -384,9 +393,7 @@ export function TripPlanner({
   };
 
   const removeLeg = (legId: string) => {
-    abortMapRef.current.get(legId)?.abort();
-    abortMapRef.current.delete(legId);
-    lookupSeqRef.current.delete(legId);
+    clearLegDrafts(legId);
     onUpdateTrip((prev) => {
       if (prev.legs.length <= 1) return prev;
       const nextLegs = prev.legs.filter((l) => l.id !== legId);
@@ -398,25 +405,6 @@ export function TripPlanner({
     });
   };
 
-  const handleDateTimeChange = (
-    legId: string,
-    field: 'departureLocal' | 'arrivalLocal',
-    rawValue: string,
-  ) => {
-    const key = `${legId}:${field === 'departureLocal' ? 'dep' : 'arr'}`;
-    if (isValidLocalIso(rawValue)) {
-      setDateTimeDrafts((prev) => {
-        const next = { ...prev };
-        delete next[key];
-        return next;
-      });
-      updateLeg(legId, { [field]: rawValue.slice(0, 16) }, false);
-    } else {
-      // Keep invalid/cleared draft locally so native input clearing NEVER crashes the app
-      setDateTimeDrafts((prev) => ({ ...prev, [key]: rawValue }));
-    }
-  };
-
   const toggleProfileBool = (
     key: 'useMelatonin' | 'useCaffeine' | 'useNaps' | 'useMealTiming' | 'useExercise',
   ) => {
@@ -425,8 +413,8 @@ export function TripPlanner({
 
   return (
     <div className="planner-grid">
-      {/* Left: Itinerary & Presets */}
-      <section className="panel" aria-label="Trip itinerary editor">
+      {/* Left: Travel Configurator & Presets */}
+      <section className="panel" aria-label="Travel configurator">
         <div
           style={{
             display: 'flex',
@@ -437,7 +425,7 @@ export function TripPlanner({
           }}
         >
           <div>
-            <div className="section-kicker">Itinerary & Flight Lookup</div>
+            <div className="section-kicker">Travel Configurator · Auto Distance ETA</div>
             <h2 className="display-heading" style={{ fontSize: '1.75rem' }}>
               Plan Your Flights
             </h2>
@@ -456,8 +444,6 @@ export function TripPlanner({
                 type="button"
                 className={`preset-card ${trip.id === `preset-${preset.id}` ? 'active' : ''}`}
                 onClick={() => {
-                  setLookupStatus({});
-                  setFlightDrafts({});
                   setDateTimeDrafts({});
                   onSelectPreset(preset.id);
                 }}
@@ -493,11 +479,30 @@ export function TripPlanner({
         </div>
 
         {trip.legs.map((leg, idx) => {
-          const status = lookupStatus[leg.id];
-          const queryVal = flightDrafts[leg.id] ?? leg.flightNumber ?? '';
-          const suggestions = focusedLegId === leg.id ? searchLocalFlights(queryVal, 6) : [];
-          const depDraft = dateTimeDrafts[`${leg.id}:dep`];
-          const arrDraft = dateTimeDrafts[`${leg.id}:arr`];
+          const fromAirport = getAirport(leg.fromIata, leg.fromTimeZone, leg.fromCity);
+          const toAirport = getAirport(leg.toIata, leg.toTimeZone, leg.toCity);
+          const estimate = estimateFlight(fromAirport, toAirport);
+          const currentDurationMin = getLegDurationMinutes(
+            leg.fromIata,
+            leg.toIata,
+            leg.departureLocal,
+            leg.arrivalLocal,
+          );
+          const isAutoEtaMatch =
+            currentDurationMin !== null &&
+            Math.abs(currentDurationMin - estimate.durationMinutes) <= 5;
+          const dayDelta =
+            isValidLocalIso(leg.departureLocal) && isValidLocalIso(leg.arrivalLocal)
+              ? diffCalendarDays(leg.departureLocal.slice(0, 10), leg.arrivalLocal.slice(0, 10))
+              : 0;
+          const matchingNonstops = findFlightsForRoute(leg.fromIata, leg.toIata);
+
+          const depDraft = Object.hasOwn(dateTimeDrafts, `${leg.id}:dep`)
+            ? dateTimeDrafts[`${leg.id}:dep`]
+            : undefined;
+          const arrDraft = Object.hasOwn(dateTimeDrafts, `${leg.id}:arr`)
+            ? dateTimeDrafts[`${leg.id}:arr`]
+            : undefined;
           const fromUnlisted = !findAirport(leg.fromIata);
           const toUnlisted = !findAirport(leg.toIata);
 
@@ -513,158 +518,52 @@ export function TripPlanner({
                   flexWrap: 'wrap',
                 }}
               >
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                   <span className="mono" style={{ fontSize: '0.78rem', fontWeight: 600 }}>
                     LEG {idx + 1}
                   </span>
-                  {leg.airline && (
-                    <span className="tag">
+                  {leg.flightNumber && (
+                    <span className="tag mono">
                       <Plane size={11} aria-hidden="true" />
-                      {leg.airline}
-                      {leg.aircraft ? ` · ${leg.aircraft}` : ''}
+                      {leg.flightNumber}
+                      {leg.airline ? ` · ${leg.airline}` : ''}
                     </span>
                   )}
                 </div>
-                {trip.legs.length > 1 && (
+
+                <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                   <button
                     type="button"
                     className="icon-btn"
-                    onClick={() => removeLeg(leg.id)}
-                    title="Remove flight leg"
+                    onClick={() => handleSwapAirports(leg)}
+                    title="Swap origin and destination"
+                    aria-label={`Swap origin and destination on leg ${idx + 1}`}
                   >
-                    <Trash2 size={13} aria-hidden="true" />
-                    Remove
+                    <ArrowLeftRight size={13} aria-hidden="true" />
+                    Swap
                   </button>
-                )}
-              </div>
-
-              {/* Flight Number Lookup Row */}
-              <div className="flight-lookup-wrap">
-                <label className="field" style={{ flex: 1 }}>
-                  <span className="field-label">
-                    Flight Number (auto-fills route & schedule)
-                  </span>
-                  <div className="flight-lookup-row">
-                    <input
-                      type="text"
-                      className="input mono"
-                      role="combobox"
-                      aria-expanded={suggestions.length > 0}
-                      aria-autocomplete="list"
-                      placeholder="e.g. LX 39, LX 38, B6 616, UA 1906, DL 442"
-                      value={queryVal}
-                      onFocus={() => {
-                        setFocusedLegId(leg.id);
-                        setActiveSuggestionIdx(-1);
-                      }}
-                      onBlur={() => {
-                        blurTimerRef.current = window.setTimeout(() => {
-                          setFocusedLegId((curr) => (curr === leg.id ? null : curr));
-                        }, 180);
-                      }}
-                      onChange={(e) => {
-                        setFlightDrafts((prev) => ({ ...prev, [leg.id]: e.target.value }));
-                        setActiveSuggestionIdx(-1);
-                      }}
-                      onKeyDown={(e) => {
-                        if (e.key === 'ArrowDown' && suggestions.length > 0) {
-                          e.preventDefault();
-                          setActiveSuggestionIdx((i) => (i + 1) % suggestions.length);
-                        } else if (e.key === 'ArrowUp' && suggestions.length > 0) {
-                          e.preventDefault();
-                          setActiveSuggestionIdx(
-                            (i) => (i - 1 + suggestions.length) % suggestions.length,
-                          );
-                        } else if (e.key === 'Escape') {
-                          setFocusedLegId(null);
-                          setActiveSuggestionIdx(-1);
-                        } else if (e.key === 'Enter') {
-                          e.preventDefault();
-                          if (activeSuggestionIdx >= 0 && suggestions[activeSuggestionIdx]) {
-                            applyDirectoryFlight(leg, suggestions[activeSuggestionIdx]!);
-                          } else {
-                            void handleLookupFlight(leg);
-                          }
-                        }
-                      }}
-                    />
+                  {trip.legs.length > 1 && (
                     <button
                       type="button"
-                      className="btn btn-primary btn-sm"
-                      onClick={() => void handleLookupFlight(leg)}
-                      disabled={status?.loading}
+                      className="icon-btn"
+                      onClick={() => removeLeg(leg.id)}
+                      title="Remove flight leg"
                     >
-                      {status?.loading ? (
-                        <Loader2 size={14} className="spin" aria-hidden="true" />
-                      ) : (
-                        <Search size={14} aria-hidden="true" />
-                      )}
-                      Lookup
+                      <Trash2 size={13} aria-hidden="true" />
+                      Remove
                     </button>
-                  </div>
-                </label>
-
-                {suggestions.length > 0 && (
-                  <div className="flight-suggestions" role="listbox" aria-label="Matching flights">
-                    {suggestions.map((rec, sIdx) => (
-                      <button
-                        key={rec.flightNumber}
-                        type="button"
-                        role="option"
-                        aria-selected={sIdx === activeSuggestionIdx}
-                        className={`flight-suggestion-item ${sIdx === activeSuggestionIdx ? 'active' : ''}`}
-                        onMouseDown={(e) => {
-                          e.preventDefault();
-                          applyDirectoryFlight(leg, rec);
-                        }}
-                        onClick={() => applyDirectoryFlight(leg, rec)}
-                      >
-                        <div className="flight-sugg-main">
-                          <span className="mono" style={{ fontWeight: 700 }}>
-                            {rec.flightNumber}
-                          </span>
-                          <span style={{ color: 'var(--text-secondary)' }}>{rec.airline}</span>
-                        </div>
-                        <div className="flight-sugg-route mono">
-                          {rec.fromIata} → {rec.toIata} · {rec.depTimeLocal}–{rec.arrTimeLocal}
-                          {rec.arrivalDayOffset > 0 ? `+${rec.arrivalDayOffset}` : ''}
-                        </div>
-                      </button>
-                    ))}
-                  </div>
-                )}
-
-                {status?.message && (
-                  <div
-                    className={`flight-status-msg ${status.isError ? 'error' : 'ok'}`}
-                    role="status"
-                  >
-                    {!status.isError && <CheckCircle2 size={14} aria-hidden="true" />}
-                    <span>{status.message}</span>
-                    {status.source && <span className="tag mono">{status.source}</span>}
-                  </div>
-                )}
-                {status?.warning && !status.isError && (
-                  <div className="flight-status-msg error" role="status">
-                    <AlertTriangle size={14} aria-hidden="true" />
-                    <span>{status.warning}</span>
-                  </div>
-                )}
+                  )}
+                </div>
               </div>
 
-              <div className="form-grid" style={{ marginTop: '12px' }}>
+              {/* Origin & Destination Pickers */}
+              <div className="form-grid">
                 <label className="field">
                   <span className="field-label">Origin Airport</span>
                   <select
                     className="select"
                     value={leg.fromIata}
-                    onChange={(e) =>
-                      updateLeg(leg.id, {
-                        fromIata: e.target.value,
-                        fromTimeZone: undefined,
-                        fromCity: undefined,
-                      })
-                    }
+                    onChange={(e) => handleAirportChange(leg, 'fromIata', e.target.value)}
                   >
                     {fromUnlisted && (
                       <option value={leg.fromIata}>
@@ -685,13 +584,7 @@ export function TripPlanner({
                   <select
                     className="select"
                     value={leg.toIata}
-                    onChange={(e) =>
-                      updateLeg(leg.id, {
-                        toIata: e.target.value,
-                        toTimeZone: undefined,
-                        toCity: undefined,
-                      })
-                    }
+                    onChange={(e) => handleAirportChange(leg, 'toIata', e.target.value)}
                   >
                     {toUnlisted && (
                       <option value={leg.toIata}>
@@ -706,41 +599,161 @@ export function TripPlanner({
                     ))}
                   </select>
                 </label>
+              </div>
 
-                <label className="field">
-                  <span className="field-label">Departure (Origin Local)</span>
+              {/* Great-Circle Distance & Wind-Adjusted ETA Bar */}
+              <div className="eta-bar">
+                <div className="eta-meta">
+                  <span className="mono" style={{ fontWeight: 600 }}>
+                    <Clock
+                      size={13}
+                      aria-hidden="true"
+                      style={{ verticalAlign: '-2px', marginRight: '5px' }}
+                    />
+                    {currentDurationMin !== null
+                      ? formatDuration(currentDurationMin * 60_000)
+                      : estimate.durationLabel}
+                  </span>
+                  <span className="eta-dot" aria-hidden="true">
+                    ·
+                  </span>
+                  <span className="mono" style={{ color: 'var(--text-secondary)' }}>
+                    {estimate.distanceKm.toLocaleString()} km ({estimate.distanceMi.toLocaleString()} mi)
+                  </span>
+                  <span className="eta-dot" aria-hidden="true">
+                    ·
+                  </span>
+                  <span style={{ color: 'var(--text-secondary)', display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                    <Wind size={12} aria-hidden="true" />
+                    {estimate.windLabel}
+                  </span>
+                </div>
+
+                <div className="eta-controls">
+                  <button
+                    type="button"
+                    className="icon-btn mono"
+                    onClick={() => handleNudgeDuration(leg, -15)}
+                    title="Shorten flight duration by 15 minutes"
+                    aria-label="Shorten flight by 15 minutes"
+                  >
+                    <Minus size={12} aria-hidden="true" />
+                    15m
+                  </button>
+                  <button
+                    type="button"
+                    className="icon-btn mono"
+                    onClick={() => handleNudgeDuration(leg, 15)}
+                    title="Extend flight duration by 15 minutes"
+                    aria-label="Extend flight by 15 minutes"
+                  >
+                    <Plus size={12} aria-hidden="true" />
+                    15m
+                  </button>
+                  {!isAutoEtaMatch && (
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      onClick={() => handleApplyAutoEta(leg)}
+                      title={`Reset arrival to great-circle estimate (${estimate.durationLabel})`}
+                    >
+                      <Sparkles size={12} aria-hidden="true" />
+                      Auto ETA ({estimate.durationLabel})
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* Departure & Auto-Calculated Arrival Pickers */}
+              <div className="form-grid" style={{ marginTop: '10px' }}>
+                <div className="field">
+                  <label className="field-label" htmlFor={`dep-${leg.id}`}>
+                    Departure ({fromAirport.iata} Local)
+                  </label>
                   <input
+                    id={`dep-${leg.id}`}
                     type="datetime-local"
                     className="input mono"
                     value={depDraft ?? leg.departureLocal}
-                    onChange={(e) =>
-                      handleDateTimeChange(leg.id, 'departureLocal', e.target.value)
-                    }
+                    onChange={(e) => handleDateTimeChange(leg, 'departureLocal', e.target.value)}
                   />
+                  <div className="dep-window-row" role="group" aria-label="Quick departure time">
+                    {DEPARTURE_WINDOWS.map((win) => (
+                      <button
+                        key={win.label}
+                        type="button"
+                        className="chip"
+                        style={{ padding: '3px 8px', fontSize: '0.71rem' }}
+                        onClick={() => handleDepartureWindowPreset(leg, win.time)}
+                      >
+                        {win.label}
+                      </button>
+                    ))}
+                  </div>
                   {depDraft !== undefined && (
                     <span style={{ fontSize: '0.73rem', color: '#f59e0b' }}>
                       Enter a complete valid departure date & time.
                     </span>
                   )}
-                </label>
+                </div>
 
-                <label className="field">
-                  <span className="field-label">Arrival (Destination Local)</span>
+                <div className="field">
+                  <label
+                    className="field-label"
+                    htmlFor={`arr-${leg.id}`}
+                    style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}
+                  >
+                    <span>Arrival ({toAirport.iata} Local · Auto ETA)</span>
+                    {dayDelta !== 0 && (
+                      <span className="tag mono" style={{ padding: '1px 6px', fontSize: '0.68rem' }}>
+                        {dayDelta > 0 ? `+${dayDelta}d` : `${dayDelta}d`}
+                      </span>
+                    )}
+                  </label>
                   <input
+                    id={`arr-${leg.id}`}
                     type="datetime-local"
                     className="input mono"
                     value={arrDraft ?? leg.arrivalLocal}
-                    onChange={(e) =>
-                      handleDateTimeChange(leg.id, 'arrivalLocal', e.target.value)
-                    }
+                    onChange={(e) => handleDateTimeChange(leg, 'arrivalLocal', e.target.value)}
                   />
+                  <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
+                    Updates automatically from route distance & winds; edit to override.
+                  </span>
                   {arrDraft !== undefined && (
                     <span style={{ fontSize: '0.73rem', color: '#f59e0b' }}>
                       Enter a complete valid arrival date & time.
                     </span>
                   )}
-                </label>
+                </div>
               </div>
+
+              {/* Offline Common Nonstops Quick-Pick for Matching Route */}
+              {matchingNonstops.length > 0 && (
+                <div className="nonstop-picks">
+                  <span className="field-label" style={{ fontSize: '0.72rem' }}>
+                    Common nonstops ({leg.fromIata} → {leg.toIata}):
+                  </span>
+                  <div className="nonstop-chips">
+                    {matchingNonstops.map((rec) => {
+                      const isActive = leg.flightNumber === rec.flightNumber;
+                      return (
+                        <button
+                          key={rec.flightNumber}
+                          type="button"
+                          className={`chip mono ${isActive ? 'active' : ''}`}
+                          aria-pressed={isActive}
+                          onClick={() => handleApplyNonstop(leg, rec)}
+                          title={`${rec.airline} ${rec.flightNumber} (${rec.aircraft}) · ${rec.durationLabel}`}
+                        >
+                          {rec.flightNumber} · {rec.depTimeLocal}→{rec.arrTimeLocal}
+                          {rec.arrivalDayOffset > 0 ? `+${rec.arrivalDayOffset}` : ''}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
             </div>
           );
         })}
@@ -785,100 +798,6 @@ export function TripPlanner({
               style={{ marginTop: '8px', accentColor: 'var(--accent)' }}
             />
           </label>
-        </div>
-
-        {/* Optional Live Flight API Configuration (Session-Only Key Storage) */}
-        <div className="live-api-box">
-          <div
-            style={{
-              display: 'flex',
-              justifyContent: 'space-between',
-              alignItems: 'center',
-              gap: '8px',
-            }}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-              <Globe size={15} color="var(--accent)" aria-hidden="true" />
-              <span style={{ fontSize: '0.82rem', fontWeight: 600 }}>
-                Live Flight Data API (Optional)
-              </span>
-              {flightApiConfig.provider !== 'none' && flightApiConfig.apiKey.trim() && (
-                <span className="tag mono">Connected · {flightApiConfig.provider}</span>
-              )}
-            </div>
-            <button
-              type="button"
-              className="btn btn-ghost btn-sm"
-              aria-expanded={showApiSettings}
-              onClick={() => setShowApiSettings((v) => !v)}
-            >
-              {showApiSettings ? 'Hide' : 'Configure'}
-            </button>
-          </div>
-          {showApiSettings && (
-            <>
-              <div className="form-grid" style={{ marginTop: '12px' }}>
-                <label className="field">
-                  <span className="field-label">Provider</span>
-                  <select
-                    className="select"
-                    value={flightApiConfig.provider}
-                    onChange={(e) => {
-                      const nextProvider = e.target.value as LiveFlightApiProvider;
-                      onChangeFlightApiConfig({
-                        provider: nextProvider,
-                        apiKey: nextProvider === 'none' ? '' : flightApiConfig.apiKey,
-                      });
-                    }}
-                  >
-                    <option value="none">Built-in Schedule Directory Only (Offline)</option>
-                    <option value="aerodatabox">AeroDataBox (RapidAPI · Header Auth)</option>
-                    <option value="aviationstack">AviationStack (Paid HTTPS · Query Auth)</option>
-                  </select>
-                </label>
-
-                <label className="field">
-                  <span className="field-label">API Key (memory-only; never persisted)</span>
-                  <div style={{ display: 'flex', gap: '6px' }}>
-                    <input
-                      type="password"
-                      className="input mono"
-                      autoComplete="new-password"
-                      spellCheck={false}
-                      autoCorrect="off"
-                      autoCapitalize="off"
-                      placeholder="Paste API key for live feeds"
-                      disabled={flightApiConfig.provider === 'none'}
-                      value={flightApiConfig.apiKey}
-                      onChange={(e) =>
-                        onChangeFlightApiConfig({
-                          ...flightApiConfig,
-                          apiKey: e.target.value.slice(0, 256),
-                        })
-                      }
-                    />
-                    {flightApiConfig.apiKey && (
-                      <button
-                        type="button"
-                        className="btn btn-ghost btn-sm"
-                        onClick={() =>
-                          onChangeFlightApiConfig({ provider: 'none', apiKey: '' })
-                        }
-                      >
-                        Clear
-                      </button>
-                    )}
-                  </div>
-                </label>
-              </div>
-              <p style={{ fontSize: '0.73rem', color: 'var(--text-muted)', margin: '8px 0 0' }}>
-                API keys are kept strictly in browser memory (never written to localStorage or
-                sessionStorage) and are cleared on page reload or tab close.
-                {flightApiConfig.provider === 'aviationstack' &&
-                  ' Note: AviationStack transmits keys in the request URL query string; prefer AeroDataBox for header-based authentication.'}
-              </p>
-            </>
-          )}
         </div>
       </section>
 

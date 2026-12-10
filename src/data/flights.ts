@@ -467,6 +467,12 @@ export function findLocalFlight(query: string): FlightScheduleRecord | null {
   );
 }
 
+export function findFlightsForRoute(fromIata: string, toIata: string): FlightScheduleRecord[] {
+  const from = fromIata.trim().toUpperCase();
+  const to = toIata.trim().toUpperCase();
+  return FLIGHT_DIRECTORY.filter((f) => f.fromIata === from && f.toIata === to);
+}
+
 export function searchLocalFlights(query: string, limit = 8): FlightScheduleRecord[] {
   const trimmed = query.trim().toLowerCase();
   if (!trimmed) return FLIGHT_DIRECTORY.slice(0, limit);

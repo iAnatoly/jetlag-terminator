@@ -1,6 +1,10 @@
-import { describe, expect, it, vi } from 'vitest';
-import { DEFAULT_PROFILE, PRESET_TRIPS } from '../data/airports';
-import { formatFlightCode, normalizeFlightKey } from '../data/flights';
+import { describe, expect, it } from 'vitest';
+import { DEFAULT_PROFILE, getAirport, PRESET_TRIPS } from '../data/airports';
+import {
+  findFlightsForRoute,
+  formatFlightCode,
+  normalizeFlightKey,
+} from '../data/flights';
 import {
   buildSeoHeadTags,
   detectRouteSlugFromPathname,
@@ -13,7 +17,12 @@ import {
   generateProtocol,
   getLiveCircadianState,
 } from './circadian';
-import { lookupFlight } from './flightLookup';
+import {
+  computeArrivalLocal,
+  estimateFlight,
+  getLegDurationMinutes,
+  greatCircleDistanceKm,
+} from './flightEstimate';
 import { foldIcsLine, generateProtocolIcs } from './icsExport';
 import {
   formatDateInZone,
@@ -381,77 +390,60 @@ describe('corrupt storage sanitization & prototype safety (C3, H7, M1)', () => {
   });
 });
 
-describe('flight number lookup integration (H7 & M11)', () => {
-  it('normalizes 2-char IATA and 3-letter ICAO codes without splitting pure digits', () => {
+describe('great-circle distance & jet-stream ETA configurator', () => {
+  it('computes accurate great-circle distances and realistic eastbound/westbound jet-stream ETAs', () => {
+    const sfo = getAirport('SFO');
+    const zrh = getAirport('ZRH');
+    const jfk = getAirport('JFK');
+    const nrt = getAirport('NRT');
+
+    const sfoZrhDist = greatCircleDistanceKm(sfo.lat, sfo.lon, zrh.lat, zrh.lon);
+    expect(sfoZrhDist).toBeGreaterThan(9200);
+    expect(sfoZrhDist).toBeLessThan(9550);
+
+    const sfoToZrh = estimateFlight(sfo, zrh);
+    const zrhToSfo = estimateFlight(zrh, sfo);
+    expect(sfoToZrh.windBias).toBe('tailwind');
+    expect(zrhToSfo.windBias).toBe('headwind');
+    // Eastbound SFO -> ZRH should be meaningfully faster than westbound ZRH -> SFO
+    expect(zrhToSfo.durationMinutes).toBeGreaterThan(sfoToZrh.durationMinutes + 45);
+    expect(sfoToZrh.durationMinutes).toBeGreaterThanOrEqual(610);
+    expect(sfoToZrh.durationMinutes).toBeLessThanOrEqual(690);
+    expect(zrhToSfo.durationMinutes).toBeGreaterThanOrEqual(690);
+    expect(zrhToSfo.durationMinutes).toBeLessThanOrEqual(765);
+
+    // Transcon SFO <-> JFK
+    const sfoToJfk = estimateFlight(sfo, jfk);
+    const jfkToSfo = estimateFlight(jfk, sfo);
+    expect(sfoToJfk.durationMinutes).toBeGreaterThanOrEqual(300);
+    expect(sfoToJfk.durationMinutes).toBeLessThanOrEqual(360);
+    expect(jfkToSfo.durationMinutes).toBeGreaterThan(sfoToJfk.durationMinutes + 20);
+
+    // Trans-Pacific date-line crossing SFO -> NRT auto-computes +1 day local arrival
+    const sfoToNrt = estimateFlight(sfo, nrt);
+    expect(sfoToNrt.windBias).toBe('headwind');
+    const arrNrt = computeArrivalLocal(sfo, nrt, '2026-12-11T12:10', sfoToNrt.durationMinutes);
+    expect(arrNrt.startsWith('2026-12-12T')).toBe(true);
+
+    const durCheck = getLegDurationMinutes('SFO', 'NRT', '2026-12-11T12:10', arrNrt);
+    expect(durCheck).toBe(sfoToNrt.durationMinutes);
+  });
+
+  it('finds matching offline common nonstops for key routes and normalizes flight codes', () => {
     expect(normalizeFlightKey('lx0039')).toBe('LX39');
     expect(formatFlightCode('lx0039')).toBe('LX 39');
     expect(formatFlightCode('swr039')).toBe('SWR 39');
-    expect(formatFlightCode('b6616')).toBe('B6 616');
     expect(formatFlightCode('1234')).toBe('1234');
-  });
 
-  it('resolves LX 39 (overnight +1 day), LX 38 (same-day), and UA 1906', async () => {
-    const lx39 = await lookupFlight('lx39', '2026-12-11');
-    expect(lx39.result?.flightNumber).toBe('LX 39');
-    expect(lx39.result?.fromIata).toBe('SFO');
-    expect(lx39.result?.toIata).toBe('ZRH');
-    expect(lx39.result?.departureLocal).toBe('2026-12-11T19:35');
-    expect(lx39.result?.arrivalLocal).toBe('2026-12-12T15:40');
+    const sfoZrhFlights = findFlightsForRoute('SFO', 'ZRH');
+    expect(sfoZrhFlights.map((f) => f.flightNumber)).toContain('LX 39');
+    expect(sfoZrhFlights.map((f) => f.flightNumber)).toContain('UA 44');
 
-    const lx38 = await lookupFlight('LX 0038', '2026-12-15');
-    expect(lx38.result?.fromIata).toBe('ZRH');
-    expect(lx38.result?.toIata).toBe('SFO');
-    expect(lx38.result?.departureLocal).toBe('2026-12-15T13:15');
-    expect(lx38.result?.arrivalLocal).toBe('2026-12-15T16:25');
+    const zrhSfoFlights = findFlightsForRoute('ZRH', 'SFO');
+    expect(zrhSfoFlights.map((f) => f.flightNumber)).toContain('LX 38');
 
-    const ua1906 = await lookupFlight('UA 1906', '2026-12-12');
-    expect(ua1906.result?.fromIata).toBe('SFO');
-    expect(ua1906.result?.toIata).toBe('EWR');
-  });
-
-  it('handles AeroDataBox HTTP 204, scrubs secrets from AviationStack errors, and rejects invalid inputs', async () => {
-    const fetchSpy = vi
-      .spyOn(globalThis, 'fetch')
-      .mockResolvedValueOnce(new Response(null, { status: 204 }))
-      .mockResolvedValueOnce(
-        new Response(
-          JSON.stringify({
-            error: {
-              code: 'https_access_restricted',
-              message: 'HTTPS requires paid plan for key SUPER_SECRET_KEY_123',
-            },
-          }),
-          { status: 200, headers: { 'Content-Type': 'application/json' } },
-        ),
-      );
-
-    try {
-      const badFlight = await lookupFlight('---', '2026-12-11', {
-        provider: 'aerodatabox',
-        apiKey: 'SUPER_SECRET_KEY_123',
-      });
-      expect(badFlight.result).toBeNull();
-      expect(fetchSpy).not.toHaveBeenCalled();
-
-      const adb = await lookupFlight('ZZ 9999', '2026-12-11', {
-        provider: 'aerodatabox',
-        apiKey: 'SUPER_SECRET_KEY_123',
-      });
-      expect(adb.result).toBeNull();
-      expect(adb.warning).toContain('Not found in live API');
-
-      const avs = await lookupFlight('LX 39', '2026-12-11', {
-        provider: 'aviationstack',
-        apiKey: 'SUPER_SECRET_KEY_123',
-      });
-      // Falls back to directory, preserves warning, AND redacts API key
-      expect(avs.result?.flightNumber).toBe('LX 39');
-      expect(avs.warning).toContain('HTTPS requires paid plan');
-      expect(avs.warning).not.toContain('SUPER_SECRET_KEY_123');
-      expect(avs.warning).toContain('[REDACTED]');
-    } finally {
-      fetchSpy.mockRestore();
-    }
+    const sfoJfkFlights = findFlightsForRoute('SFO', 'JFK');
+    expect(sfoJfkFlights.length).toBeGreaterThanOrEqual(4);
   });
 });
 
