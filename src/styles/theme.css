@@ -1,0 +1,163 @@
+/*
+ * Jetlag Terminator Circadian-Adaptive Design System
+ * Transitions smoothly across 4 biological lighting atmospheres:
+ * - solar: Bright daylight seeking (warm sunlit linen, high clarity)
+ * - amber: Neutral / golden-hour transition (warm charcoal & amber glow)
+ * - dusk: Avoid-light / melatonin shield (low melanopic lux, warm obsidian-plum)
+ * - night: Core sleep / deep circadian night (serene midnight slate)
+ */
+
+:root {
+  --font-display: 'Instrument Serif', Georgia, 'Times New Roman', serif;
+  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --radius-sm: 10px;
+  --radius-md: 16px;
+  --radius-lg: 24px;
+  --radius-pill: 999px;
+
+  --transition-theme: background-color 650ms ease, color 450ms ease, border-color 450ms ease,
+    box-shadow 550ms ease;
+
+  /* Modality semantic colors */
+  --cue-seek-light: #f59e0b;
+  --cue-avoid-light: #a855f7;
+  --cue-sleep: #6366f1;
+  --cue-melatonin: #c084fc;
+  --cue-caffeine: #d97706;
+  --cue-caffeine-cutoff: #ef4444;
+  --cue-nap: #38bdf8;
+  --cue-meal: #10b981;
+  --cue-fast: #14b8a6;
+  --cue-exercise: #f97316;
+  --cue-flight: #0ea5e9;
+}
+
+/* Default / Amber Transition (also bound to :root to prevent FOUC) */
+:root,
+[data-atmosphere='amber'] {
+  --bg-base: #161412;
+  --bg-glow-1: rgba(245, 158, 11, 0.16);
+  --bg-glow-2: rgba(217, 119, 6, 0.08);
+  --surface: rgba(31, 28, 25, 0.78);
+  --surface-strong: rgba(38, 34, 30, 0.94);
+  --surface-subtle: rgba(255, 248, 235, 0.045);
+  --border: rgba(255, 240, 215, 0.11);
+  --border-strong: rgba(255, 240, 215, 0.22);
+  --text-primary: #f6f1e7;
+  --text-secondary: #bdb3a3;
+  --text-muted: #8b8173;
+  --accent: #f59e0b;
+  --accent-soft: rgba(245, 158, 11, 0.16);
+  --accent-ink: #1a1207;
+  --shadow-card: 0 18px 45px rgba(0, 0, 0, 0.36);
+  --atmosphere-label: 'Transition · Golden Hour';
+}
+
+/* Solar — Seek Bright Light */
+[data-atmosphere='solar'] {
+  --bg-base: #faf6ed;
+  --bg-glow-1: rgba(251, 191, 36, 0.28);
+  --bg-glow-2: rgba(56, 189, 248, 0.14);
+  --surface: rgba(255, 255, 255, 0.82);
+  --surface-strong: rgba(255, 255, 255, 0.96);
+  --surface-subtle: rgba(24, 24, 27, 0.04);
+  --border: rgba(24, 24, 27, 0.09);
+  --border-strong: rgba(24, 24, 27, 0.18);
+  --text-primary: #181715;
+  --text-secondary: #4c4841;
+  --text-muted: #787166;
+  --accent: #d97706;
+  --accent-soft: rgba(217, 119, 6, 0.13);
+  --accent-ink: #ffffff;
+  --shadow-card: 0 16px 40px rgba(120, 80, 20, 0.09);
+  --atmosphere-label: 'Solar · Seek Bright Light';
+}
+
+/* Dusk — Avoid Bright Light / Melatonin Wind-down (Low Melanopic Glare) */
+[data-atmosphere='dusk'] {
+  --bg-base: #120e16;
+  --bg-glow-1: rgba(192, 132, 252, 0.13);
+  --bg-glow-2: rgba(224, 142, 69, 0.13);
+  --surface: rgba(27, 22, 34, 0.8);
+  --surface-strong: rgba(34, 27, 43, 0.95);
+  --surface-subtle: rgba(255, 232, 210, 0.045);
+  --border: rgba(243, 220, 200, 0.11);
+  --border-strong: rgba(243, 220, 200, 0.22);
+  --text-primary: #ede2d4;
+  --text-secondary: #b9a79d;
+  --text-muted: #847471;
+  --accent: #e08e45;
+  --accent-soft: rgba(224, 142, 69, 0.18);
+  --accent-ink: #170f0a;
+  --shadow-card: 0 18px 48px rgba(0, 0, 0, 0.48);
+  --atmosphere-label: 'Dusk Shield · Avoid Light';
+}
+
+/* Night — Target Core Sleep */
+[data-atmosphere='night'] {
+  --bg-base: #090d16;
+  --bg-glow-1: rgba(99, 102, 241, 0.14);
+  --bg-glow-2: rgba(56, 189, 248, 0.07);
+  --surface: rgba(16, 23, 38, 0.8);
+  --surface-strong: rgba(20, 29, 48, 0.95);
+  --surface-subtle: rgba(226, 232, 240, 0.045);
+  --border: rgba(148, 163, 184, 0.13);
+  --border-strong: rgba(148, 163, 184, 0.25);
+  --text-primary: #e2e8f0;
+  --text-secondary: #94a3b8;
+  --text-muted: #64748b;
+  --accent: #818cf8;
+  --accent-soft: rgba(129, 140, 248, 0.17);
+  --accent-ink: #0a0e1a;
+  --shadow-card: 0 20px 50px rgba(0, 0, 0, 0.55);
+  --atmosphere-label: 'Deep Night · Core Sleep';
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  min-height: 100%;
+  font-family: var(--font-sans);
+  background-color: var(--bg-base);
+  color: var(--text-primary);
+  transition: var(--transition-theme);
+  -webkit-font-smoothing: antialiased;
+}
+
+body::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  background:
+    radial-gradient(ellipse 70% 50% at 15% -10%, var(--bg-glow-1), transparent 70%),
+    radial-gradient(ellipse 55% 45% at 88% 12%, var(--bg-glow-2), transparent 65%);
+  transition: background 700ms ease;
+}
+
+#root {
+  position: relative;
+  z-index: 1;
+  min-height: 100vh;
+}
+
+button,
+input,
+select {
+  font-family: inherit;
+  color: inherit;
+}
+
+button {
+  cursor: pointer;
+}

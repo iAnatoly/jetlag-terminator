@@ -1,0 +1,18 @@
+{
+  "name": "Jetlag Terminator — Circadian Jetlag Mitigation",
+  "short_name": "Jetlag Terminator",
+  "description": "Science-backed circadian protocol engine for jetlag mitigation.",
+  "start_url": "/jt/",
+  "scope": "/jt/",
+  "display": "standalone",
+  "background_color": "#161412",
+  "theme_color": "#161412",
+  "icons": [
+    {
+      "src": "/jt/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

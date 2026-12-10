@@ -1,0 +1,22 @@
+# Dependencies
+node_modules/
+
+# Build & SSR outputs
+dist/
+.ssr-temp/
+coverage/
+*.tsbuildinfo
+
+# Environment & local secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+*.log
+.vscode/
+.idea/
