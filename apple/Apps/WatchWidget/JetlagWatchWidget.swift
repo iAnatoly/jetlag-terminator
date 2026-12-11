@@ -1,6 +1,36 @@
 import SwiftUI
 import WidgetKit
+import AppIntents
 import JetlagEngine
+
+enum WatchWidgetRouteOption: String, AppEnum {
+    case synced
+    case sfoZrh = "sfo-zrh"
+    case zrhSfo = "zrh-sfo"
+    case sfoNyc = "sfo-nyc"
+    case nycSfo = "nyc-sfo"
+
+    static let typeDisplayRepresentation = TypeDisplayRepresentation(name: "Route")
+    static let caseDisplayRepresentations: [WatchWidgetRouteOption: DisplayRepresentation] = [
+        .synced: "Synced from App",
+        .sfoZrh: "SFO → ZRH",
+        .zrhSfo: "ZRH → SFO",
+        .sfoNyc: "SFO → NYC",
+        .nycSfo: "NYC → SFO",
+    ]
+
+    var presetId: String? {
+        self == .synced ? nil : rawValue
+    }
+}
+
+struct SelectWatchRouteIntent: WidgetConfigurationIntent {
+    static let title: LocalizedStringResource = "Jetlag Route"
+    static let description = IntentDescription("Choose synced trip or a quick preset route.")
+
+    @Parameter(title: "Route", default: .synced)
+    var route: WatchWidgetRouteOption
+}
 
 struct WatchCircadianEntry: TimelineEntry {
     let date: Date
@@ -8,27 +38,48 @@ struct WatchCircadianEntry: TimelineEntry {
     let live: LiveCircadianState
 }
 
-/// Schedules exact per-transition entries across the next 24 hours so Apple Watch complications
-/// and Smart Stack widgets flip right when each circadian adjustment step begins.
-struct JetlagWatchTimelineProvider: TimelineProvider {
+/// Schedules 30-minute ticks + exact cue transitions over the next 12 hours so the vertical NOW
+/// line glides smoothly across the circadian phase curve all day.
+struct JetlagWatchTimelineProvider: AppIntentTimelineProvider {
+    func recommendations() -> [AppIntentRecommendation<SelectWatchRouteIntent>] {
+        let options: [(WatchWidgetRouteOption, String)] = [
+            (.synced, "Circadian Phase Curve"),
+            (.sfoZrh, "SFO → ZRH Phase"),
+            (.zrhSfo, "ZRH → SFO Phase"),
+            (.sfoNyc, "SFO → NYC Phase"),
+            (.nycSfo, "NYC → SFO Phase"),
+        ]
+        return options.map { option, desc in
+            let intent = SelectWatchRouteIntent()
+            intent.route = option
+            return AppIntentRecommendation(intent: intent, description: desc)
+        }
+    }
+
     func placeholder(in context: Context) -> WatchCircadianEntry {
         let now = Date()
         let snap = SharedStore.loadSnapshot(now: now)
         return WatchCircadianEntry(date: now, snapshot: snap, live: snap.liveState(at: now))
     }
 
-    func getSnapshot(in context: Context, completion: @escaping (WatchCircadianEntry) -> Void) {
+    func snapshot(for configuration: SelectWatchRouteIntent, in context: Context) async -> WatchCircadianEntry {
         let now = Date()
-        let snap = SharedStore.loadSnapshot(now: now)
-        completion(WatchCircadianEntry(date: now, snapshot: snap, live: snap.liveState(at: now)))
+        let snap = SharedStore.loadSnapshot(presetId: configuration.route.presetId, now: now)
+        return WatchCircadianEntry(date: now, snapshot: snap, live: snap.liveState(at: now))
     }
 
-    func getTimeline(in context: Context, completion: @escaping (Timeline<WatchCircadianEntry>) -> Void) {
+    func timeline(for configuration: SelectWatchRouteIntent, in context: Context) async -> Timeline<WatchCircadianEntry> {
         let now = Date()
-        let snap = SharedStore.loadSnapshot(now: now)
-        let horizon = now.addingTimeInterval(24 * 3600)
+        let snap = SharedStore.loadSnapshot(presetId: configuration.route.presetId, now: now)
+        let horizon = now.addingTimeInterval(12 * 3600)
 
         var dates: Set<Date> = [now]
+        // 30-minute ticks so the vertical NOW line smoothly tracks the clock
+        for step in 1...24 {
+            let tick = now.addingTimeInterval(Double(step) * 30 * 60)
+            if tick <= horizon { dates.insert(tick) }
+        }
+        // Exact cue transition timestamps
         for cue in snap.cues {
             if cue.startDate > now && cue.startDate <= horizon {
                 dates.insert(cue.startDate)
@@ -38,11 +89,11 @@ struct JetlagWatchTimelineProvider: TimelineProvider {
             }
         }
 
-        let entries = dates.sorted().prefix(24).map { d in
+        let entries = dates.sorted().prefix(32).map { d in
             WatchCircadianEntry(date: d, snapshot: snap, live: snap.liveState(at: d))
         }
         let refresh = now.addingTimeInterval(4 * 3600)
-        completion(Timeline(entries: entries, policy: .after(refresh)))
+        return Timeline(entries: entries, policy: .after(refresh))
     }
 }
 
@@ -53,7 +104,7 @@ struct JetlagWatchWidgetView: View {
     var body: some View {
         switch family {
         case .accessoryRectangular:
-            rectangularSmartStackView
+            rectangularPhaseCurveView
         case .accessoryCircular:
             circularComplicationView
         case .accessoryCorner:
@@ -61,56 +112,37 @@ struct JetlagWatchWidgetView: View {
         case .accessoryInline:
             inlineComplicationView
         default:
-            rectangularSmartStackView
+            rectangularPhaseCurveView
         }
     }
 
-    /// Primary Apple Watch Smart Stack / Modular Face widget showing NOW + Next 2 Adjustment Steps.
-    private var rectangularSmartStackView: some View {
-        VStack(alignment: .leading, spacing: 2.5) {
+    /// Primary Apple Watch Smart Stack / Modular Face widget: Circadian Phase Curve + live NOW vertical line.
+    private var rectangularPhaseCurveView: some View {
+        let activeCue = entry.live.primaryCue ?? entry.live.upcomingSteps.first
+        return VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 4) {
                 Text("\(entry.snapshot.originIata)→\(entry.snapshot.destinationIata)")
                     .font(.system(size: 10, weight: .bold, design: .monospaced))
                     .foregroundStyle(.secondary)
+                if let cue = activeCue {
+                    Text(cue.shortLabel)
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(colorFor(cue.category))
+                        .lineLimit(1)
+                }
                 Spacer(minLength: 2)
                 Text("\(entry.snapshot.adaptationPercent)%")
                     .font(.system(size: 10, weight: .bold, design: .monospaced))
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(.cyan)
             }
 
-            // Active Step ("NOW")
-            if let primary = entry.live.primaryCue {
-                HStack(spacing: 4) {
-                    Image(systemName: primary.category.sfSymbol)
-                        .font(.caption2.weight(.bold))
-                        .foregroundStyle(colorFor(primary.category))
-                    Text(primary.shortLabel)
-                        .font(.caption.weight(.bold))
-                        .lineLimit(1)
-                    Spacer(minLength: 2)
-                    Text("NOW")
-                        .font(.system(size: 9, weight: .bold, design: .monospaced))
-                        .foregroundStyle(colorFor(primary.category))
-                }
-            }
-
-            // Next Adjustment Steps
-            let nextSteps = Array(entry.live.upcomingSteps.prefix(entry.live.primaryCue == nil ? 3 : 2))
-            ForEach(nextSteps) { step in
-                HStack(spacing: 4) {
-                    Image(systemName: step.category.sfSymbol)
-                        .font(.system(size: 10))
-                        .foregroundStyle(colorFor(step.category))
-                        .frame(width: 12)
-                    Text(step.shortLabel)
-                        .font(.system(size: 11, weight: .medium))
-                        .lineLimit(1)
-                    Spacer(minLength: 2)
-                    Text(TimezoneMath.formatTime(step.startDate, in: step.contextTimeZone))
-                        .font(.system(size: 10, design: .monospaced))
-                        .foregroundStyle(.secondary)
-                }
-            }
+            LightPRCCurveView(
+                snapshot: entry.snapshot,
+                now: entry.date,
+                compact: true,
+                showFooterLabels: true
+            )
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .containerBackground(.clear, for: .widget)
     }
@@ -126,35 +158,30 @@ struct JetlagWatchWidgetView: View {
                 .font(.system(size: 11, weight: .bold, design: .monospaced))
         }
         .gaugeStyle(.accessoryCircular)
-        .tint(Gradient(colors: [.orange, .cyan]))
+        .tint(Gradient(colors: [.purple, .pink, .orange, .cyan]))
         .containerBackground(.clear, for: .widget)
     }
 
     private var cornerComplicationView: some View {
-        let next = entry.live.upcomingSteps.first ?? entry.live.primaryCue
-        let icon = next?.category.sfSymbol ?? "sun.max.fill"
-        let timeLabel = next.map { TimezoneMath.formatTime($0.startDate, in: $0.contextTimeZone) } ?? "\(entry.snapshot.adaptationPercent)%"
+        let rel = entry.snapshot.relativeHourFromCbtMin(at: entry.date)
+        let relStr = String(format: "%+.1fh", rel)
+        let next = entry.live.primaryCue ?? entry.live.upcomingSteps.first
+        let icon = next?.category.sfSymbol ?? "waveform.path.ecg"
         return Image(systemName: icon)
             .font(.title3)
-            .foregroundStyle(next.map { colorFor($0.category) } ?? .orange)
+            .foregroundStyle(next.map { colorFor($0.category) } ?? .cyan)
             .widgetLabel {
-                Text("\(next?.shortLabel ?? "Synced") \(timeLabel)")
+                Text("CBT \(relStr) · \(next?.shortLabel ?? "Synced")")
             }
             .containerBackground(.clear, for: .widget)
     }
 
     private var inlineComplicationView: some View {
-        let primary = entry.live.primaryCue
-        let next = entry.live.upcomingSteps.first
-        let label: String
-        if let p = primary, let n = next {
-            label = "\(p.shortLabel) · Next: \(n.shortLabel) \(TimezoneMath.formatTime(n.startDate, in: n.contextTimeZone))"
-        } else if let n = next {
-            label = "Next: \(n.shortLabel) at \(TimezoneMath.formatTime(n.startDate, in: n.contextTimeZone))"
-        } else {
-            label = "\(entry.snapshot.originIata)→\(entry.snapshot.destinationIata) · \(entry.snapshot.adaptationPercent)%"
-        }
-        return Label(label, systemImage: primary?.category.sfSymbol ?? next?.category.sfSymbol ?? "sun.max.fill")
+        let rel = entry.snapshot.relativeHourFromCbtMin(at: entry.date)
+        let relStr = String(format: "%+.1fh", rel)
+        let cue = entry.live.primaryCue ?? entry.live.upcomingSteps.first
+        let label = "\(entry.snapshot.originIata)→\(entry.snapshot.destinationIata) · CBT \(relStr)\(cue.map { " · \($0.shortLabel)" } ?? "")"
+        return Label(label, systemImage: cue?.category.sfSymbol ?? "sun.max.fill")
             .containerBackground(.clear, for: .widget)
     }
 
@@ -182,11 +209,15 @@ struct JetlagWatchWidget: Widget {
     let kind: String = "JetlagWatchWidget"
 
     var body: some WidgetConfiguration {
-        StaticConfiguration(kind: kind, provider: JetlagWatchTimelineProvider()) { entry in
+        AppIntentConfiguration(
+            kind: kind,
+            intent: SelectWatchRouteIntent.self,
+            provider: JetlagWatchTimelineProvider()
+        ) { entry in
             JetlagWatchWidgetView(entry: entry)
         }
-        .configurationDisplayName("Next Adjustment Steps")
-        .description("Shows your active circadian cue and next jet lag adjustment steps on Apple Watch.")
+        .configurationDisplayName("Circadian Phase Curve")
+        .description("Live circadian phase curve with current time line and light-shift windows.")
         .supportedFamilies([
             .accessoryRectangular,
             .accessoryCircular,

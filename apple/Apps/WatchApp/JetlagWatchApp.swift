@@ -17,88 +17,120 @@ struct WatchContentView: View {
     @Environment(WatchStore.self) private var store
 
     var body: some View {
-        let live = store.liveState
-        let snap = store.snapshot
+        TimelineView(.periodic(from: .now, by: 60)) { context in
+            let now = context.date
+            let snap = store.snapshot
+            let live = snap.liveState(at: now)
+            let rel = snap.relativeHourFromCbtMin(at: now)
+            let relStr = String(format: "%+.1fh", rel)
 
-        NavigationStack {
-            List {
-                // Current Circadian Step
-                Section {
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack {
-                            Text("\(snap.originIata) → \(snap.destinationIata)")
-                                .font(.caption2.monospaced().weight(.bold))
-                                .foregroundStyle(.secondary)
-                            Spacer()
-                            Text("\(snap.adaptationPercent)%")
-                                .font(.caption2.monospaced().weight(.bold))
-                                .foregroundStyle(.orange)
-                        }
-
-                        if let primary = live.primaryCue {
-                            Label(primary.shortLabel, systemImage: primary.category.sfSymbol)
-                                .font(.headline)
-                                .foregroundStyle(tint(primary.category))
-                            Text(primary.guidance)
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(3)
-                            Button {
-                                store.toggleCueDone(primary.id)
-                            } label: {
-                                Label("Mark Done", systemImage: "checkmark.circle")
-                                    .font(.caption2.weight(.semibold))
+            NavigationStack {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 10) {
+                        // 1. Live Circadian Phase Curve Card (Hero with glowing NOW vertical line)
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack(spacing: 4) {
+                                Text("\(snap.originIata) → \(snap.destinationIata)")
+                                    .font(.caption2.monospaced().weight(.bold))
+                                    .foregroundStyle(.secondary)
+                                Spacer()
+                                Text("\(snap.adaptationPercent)%")
+                                    .font(.caption2.monospaced().weight(.bold))
+                                    .foregroundStyle(.orange)
                             }
-                            .buttonStyle(.borderedProminent)
-                            .tint(.green)
-                        } else {
-                            Text(snap.strategyBadge)
-                                .font(.headline)
-                            Text("CBTmin: \(snap.cbtMinDestLabel)")
-                                .font(.caption2.monospaced())
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                    .padding(.vertical, 4)
-                } header: {
-                    Text("Now")
-                }
 
-                // Next Adjustment Steps
-                Section("Next Adjustment Steps") {
-                    if live.upcomingSteps.isEmpty {
-                        Text("All caught up — synced with destination clock.")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                    } else {
-                        ForEach(live.upcomingSteps.prefix(5)) { step in
-                            HStack(spacing: 8) {
-                                Image(systemName: step.category.sfSymbol)
-                                    .foregroundStyle(tint(step.category))
-                                    .frame(width: 18)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(step.shortLabel)
-                                        .font(.caption.weight(.semibold))
+                            LightPRCCurveView(
+                                snapshot: snap,
+                                now: now,
+                                compact: false,
+                                showFooterLabels: true
+                            )
+                            .frame(height: 86)
+
+                            HStack(spacing: 4) {
+                                Circle()
+                                    .fill(.cyan)
+                                    .frame(width: 6, height: 6)
+                                Text("NOW \(TimezoneMath.formatTime(now, in: snap.destinationTimeZone))")
+                                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                                    .foregroundStyle(.cyan)
+                                Spacer()
+                                Text("CBT \(relStr)")
+                                    .font(.system(size: 10, design: .monospaced))
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        .padding(8)
+                        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12))
+
+                        // 2. Active / Next Cue Status Strip
+                        if let primary = live.primaryCue {
+                            VStack(alignment: .leading, spacing: 4) {
+                                HStack {
+                                    Label(primary.shortLabel, systemImage: primary.category.sfSymbol)
+                                        .font(.caption.weight(.bold))
+                                        .foregroundStyle(tint(primary.category))
+                                    Spacer()
+                                    Button {
+                                        store.toggleCueDone(primary.id)
+                                    } label: {
+                                        Image(systemName: "checkmark.circle.fill")
+                                            .font(.caption)
+                                            .foregroundStyle(.green)
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                                Text("Until \(TimezoneMath.formatTime(primary.endDate, in: primary.contextTimeZone))")
+                                    .font(.caption2.monospaced())
+                                    .foregroundStyle(.secondary)
+                            }
+                            .padding(8)
+                            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12))
+                        } else if let next = live.upcomingSteps.first {
+                            HStack(spacing: 6) {
+                                Image(systemName: next.category.sfSymbol)
+                                    .foregroundStyle(tint(next.category))
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text("Next: \(next.shortLabel)")
+                                        .font(.caption2.weight(.semibold))
                                         .lineLimit(1)
-                                    Text(TimezoneMath.formatTime(step.startDate, in: step.contextTimeZone))
+                                    Text(TimezoneMath.formatTime(next.startDate, in: next.contextTimeZone))
                                         .font(.caption2.monospaced())
                                         .foregroundStyle(.secondary)
                                 }
                                 Spacer()
-                                Button {
-                                    store.toggleCueDone(step.id)
-                                } label: {
-                                    Image(systemName: "circle")
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                }
-                                .buttonStyle(.plain)
                             }
+                            .padding(8)
+                            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12))
+                        }
+
+                        // 3. Multi-Day CBTmin Migration Trajectory with NOW vertical line
+                        if snap.phaseSeries.count >= 2 {
+                            VStack(alignment: .leading, spacing: 4) {
+                                HStack {
+                                    Text("ADAPTATION")
+                                        .font(.system(size: 9, weight: .bold, design: .monospaced))
+                                        .foregroundStyle(.secondary)
+                                    Spacer()
+                                    Text(snap.strategyBadge)
+                                        .font(.system(size: 9, weight: .semibold))
+                                        .foregroundStyle(.pink)
+                                }
+                                MultiDayPhaseTrajectoryView(
+                                    snapshot: snap,
+                                    now: now,
+                                    compact: true
+                                )
+                                .frame(height: 66)
+                            }
+                            .padding(8)
+                            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12))
                         }
                     }
+                    .padding(.horizontal, 4)
                 }
+                .navigationTitle("Phase Curve")
             }
-            .navigationTitle("Jetlag")
         }
     }
 

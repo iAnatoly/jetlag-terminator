@@ -22,6 +22,8 @@
 		83771AC1E029EDB061050BCF /* RecalibrateSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8978E2CAF7B338A75725CAE8 /* RecalibrateSheet.swift */; };
 		852877B37E7329AA0DE3B17E /* JetlagTerminatorWatch.app in Embed Watch Content */ = {isa = PBXBuildFile; fileRef = 9C73BFC15DC71CD578CE751C /* JetlagTerminatorWatch.app */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		8B5D0257E949BE38A48631F0 /* PhaseCurveScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 51FC3879A4C45FD3C5590FA1 /* PhaseCurveScreen.swift */; };
+		8C9E22C4CF040C3A3AC24F6D /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 0B4CE8D5FB979C07FB884889 /* Assets.xcassets */; };
+		BA57D08FD62C0F85A4D50E96 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 497DC4864664E1036C2E0E58 /* Assets.xcassets */; };
 		C9FE37CDB2D1E9AC0C437349 /* ScienceScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = B8901512100B4BB2D3AFDECA /* ScienceScreen.swift */; };
 		E401F9C9C706B824A4CA6E70 /* JetlagTerminatorWatchWidgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = DE25C3C920EAEC2BCEC6D3D4 /* JetlagTerminatorWatchWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		E89D58DAA35F6ACD040E2780 /* JetlagEngine in Frameworks */ = {isa = PBXBuildFile; productRef = 598929FCC6F606AA1555E327 /* JetlagEngine */; };
@@ -92,11 +94,13 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		0B4CE8D5FB979C07FB884889 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		0F65D6B31BA2D528F1536642 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		187133B8865A5798619F9358 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		18F127E7DDB3C8DD55AF8C43 /* CircadianTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CircadianTheme.swift; sourceTree = "<group>"; };
 		36BCF37664ECCE3B99D349F6 /* JetlagTerminator.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = JetlagTerminator.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		3B77512E8FF5CDC4549E9EBF /* JetlagIOSWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JetlagIOSWidget.swift; sourceTree = "<group>"; };
+		497DC4864664E1036C2E0E58 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		4CACD05EC0C31154DB56A097 /* WatchSyncManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchSyncManager.swift; sourceTree = "<group>"; };
 		51FC3879A4C45FD3C5590FA1 /* PhaseCurveScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhaseCurveScreen.swift; sourceTree = "<group>"; };
 		5460D331E69F7264842F6AED /* JetlagWatchWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JetlagWatchWidget.swift; sourceTree = "<group>"; };
@@ -186,6 +190,7 @@
 		8EEA3C2C83224343A81D3EAA /* WatchApp */ = {
 			isa = PBXGroup;
 			children = (
+				497DC4864664E1036C2E0E58 /* Assets.xcassets */,
 				9A94DFCCD91320E43C039B86 /* JetlagWatchApp.swift */,
 				70910E1D4E6A07485E6472C9 /* WatchStore.swift */,
 			);
@@ -205,6 +210,7 @@
 			isa = PBXGroup;
 			children = (
 				9B788C3D37ABBE345B0159CA /* AppStore.swift */,
+				0B4CE8D5FB979C07FB884889 /* Assets.xcassets */,
 				18F127E7DDB3C8DD55AF8C43 /* CircadianTheme.swift */,
 				D50B109FA4ED610525D22CA0 /* ContentView.swift */,
 				AA70FF505DFCE0F973356424 /* JetlagTerminatorApp.swift */,
@@ -259,6 +265,7 @@
 			buildConfigurationList = A642E50D0A52CF6F8181F7EE /* Build configuration list for PBXNativeTarget "JetlagTerminator" */;
 			buildPhases = (
 				BC834584B425B29CFCD175DB /* Sources */,
+				D424424F9737C3F12BD8ED22 /* Resources */,
 				D4F9DB100D2561C957DDC660 /* Frameworks */,
 				48D21BCA0FB67376868D3EB8 /* Embed Foundation Extensions */,
 				58FF5AC9CD8D61D84E206DB2 /* Embed Watch Content */,
@@ -282,6 +289,7 @@
 			buildConfigurationList = B1AA76E2B15B7DB4CC6EFA45 /* Build configuration list for PBXNativeTarget "JetlagTerminatorWatch" */;
 			buildPhases = (
 				02EB2ADFCDE6560D28626065 /* Sources */,
+				5327A1B9F403A606B5E5DC2E /* Resources */,
 				906BA5CD27BD742C6C886FEA /* Frameworks */,
 				CCAF83ECDC793CA426D676E7 /* Embed Foundation Extensions */,
 			);
@@ -352,6 +360,25 @@
 			);
 		};
 /* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		5327A1B9F403A606B5E5DC2E /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				BA57D08FD62C0F85A4D50E96 /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		D424424F9737C3F12BD8ED22 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				8C9E22C4CF040C3A3AC24F6D /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
 		02EB2ADFCDE6560D28626065 /* Sources */ = {

@@ -1,6 +1,36 @@
 import SwiftUI
 import WidgetKit
+import AppIntents
 import JetlagEngine
+
+enum WidgetRouteOption: String, AppEnum {
+    case synced
+    case sfoZrh = "sfo-zrh"
+    case zrhSfo = "zrh-sfo"
+    case sfoNyc = "sfo-nyc"
+    case nycSfo = "nyc-sfo"
+
+    static let typeDisplayRepresentation = TypeDisplayRepresentation(name: "Route")
+    static let caseDisplayRepresentations: [WidgetRouteOption: DisplayRepresentation] = [
+        .synced: "Synced from App",
+        .sfoZrh: "SFO → ZRH",
+        .zrhSfo: "ZRH → SFO",
+        .sfoNyc: "SFO → NYC",
+        .nycSfo: "NYC → SFO",
+    ]
+
+    var presetId: String? {
+        self == .synced ? nil : rawValue
+    }
+}
+
+struct SelectJetlagRouteIntent: WidgetConfigurationIntent {
+    static let title: LocalizedStringResource = "Jetlag Route"
+    static let description = IntentDescription("Choose synced trip or a quick preset route.")
+
+    @Parameter(title: "Route", default: .synced)
+    var route: WidgetRouteOption
+}
 
 struct CircadianTimelineEntry: TimelineEntry {
     let date: Date
@@ -8,26 +38,30 @@ struct CircadianTimelineEntry: TimelineEntry {
     let live: LiveCircadianState
 }
 
-struct JetlagIOSTimelineProvider: TimelineProvider {
+struct JetlagIOSTimelineProvider: AppIntentTimelineProvider {
     func placeholder(in context: Context) -> CircadianTimelineEntry {
         let now = Date()
         let snap = SharedStore.loadSnapshot(now: now)
         return CircadianTimelineEntry(date: now, snapshot: snap, live: snap.liveState(at: now))
     }
 
-    func getSnapshot(in context: Context, completion: @escaping (CircadianTimelineEntry) -> Void) {
+    func snapshot(for configuration: SelectJetlagRouteIntent, in context: Context) async -> CircadianTimelineEntry {
         let now = Date()
-        let snap = SharedStore.loadSnapshot(now: now)
-        completion(CircadianTimelineEntry(date: now, snapshot: snap, live: snap.liveState(at: now)))
+        let snap = SharedStore.loadSnapshot(presetId: configuration.route.presetId, now: now)
+        return CircadianTimelineEntry(date: now, snapshot: snap, live: snap.liveState(at: now))
     }
 
-    func getTimeline(in context: Context, completion: @escaping (Timeline<CircadianTimelineEntry>) -> Void) {
+    func timeline(for configuration: SelectJetlagRouteIntent, in context: Context) async -> Timeline<CircadianTimelineEntry> {
         let now = Date()
-        let snap = SharedStore.loadSnapshot(now: now)
+        let snap = SharedStore.loadSnapshot(presetId: configuration.route.presetId, now: now)
 
-        // Schedule exact timeline entries at every cue start/end transition over the next 24h
-        let horizon = now.addingTimeInterval(24 * 3600)
+        // Schedule 30-minute ticks + exact cue transitions over the next 12h so the NOW line moves smoothly
+        let horizon = now.addingTimeInterval(12 * 3600)
         var transitionDates: Set<Date> = [now]
+        for step in 1...24 {
+            let tick = now.addingTimeInterval(Double(step) * 30 * 60)
+            if tick <= horizon { transitionDates.insert(tick) }
+        }
         for cue in snap.cues {
             if cue.startDate > now && cue.startDate <= horizon {
                 transitionDates.insert(cue.startDate)
@@ -37,12 +71,12 @@ struct JetlagIOSTimelineProvider: TimelineProvider {
             }
         }
 
-        let sortedDates = transitionDates.sorted().prefix(24)
+        let sortedDates = transitionDates.sorted().prefix(32)
         let entries = sortedDates.map { d in
             CircadianTimelineEntry(date: d, snapshot: snap, live: snap.liveState(at: d))
         }
-        let nextRefresh = now.addingTimeInterval(6 * 3600)
-        completion(Timeline(entries: entries, policy: .after(nextRefresh)))
+        let nextRefresh = now.addingTimeInterval(4 * 3600)
+        return Timeline(entries: entries, policy: .after(nextRefresh))
     }
 }
 
@@ -66,7 +100,8 @@ struct JetlagIOSWidgetView: View {
     }
 
     private var smallView: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        let cue = entry.live.primaryCue ?? entry.live.upcomingSteps.first
+        return VStack(alignment: .leading, spacing: 6) {
             HStack {
                 Text("\(entry.snapshot.originIata)→\(entry.snapshot.destinationIata)")
                     .font(.caption2.monospaced().weight(.bold))
@@ -74,115 +109,110 @@ struct JetlagIOSWidgetView: View {
                 Spacer()
                 Text("\(entry.snapshot.adaptationPercent)%")
                     .font(.caption2.monospaced().weight(.bold))
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(.cyan)
             }
 
-            if let primary = entry.live.primaryCue {
-                Image(systemName: primary.category.sfSymbol)
-                    .font(.title3)
-                    .foregroundStyle(colorFor(primary.category))
-                Text(primary.shortLabel)
-                    .font(.headline)
-                    .lineLimit(1)
-                Text("Until \(TimezoneMath.formatTime(primary.endDate, in: primary.contextTimeZone))")
-                    .font(.caption2.monospaced())
-                    .foregroundStyle(.secondary)
-            }
+            LightPRCCurveView(
+                snapshot: entry.snapshot,
+                now: entry.date,
+                compact: true,
+                showFooterLabels: true
+            )
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-            Spacer(minLength: 0)
-
-            if let next = entry.live.upcomingSteps.first {
-                Divider()
+            if let cue {
                 HStack(spacing: 4) {
-                    Image(systemName: next.category.sfSymbol)
+                    Image(systemName: cue.category.sfSymbol)
                         .font(.caption2)
-                        .foregroundStyle(colorFor(next.category))
-                    Text("Next: \(next.shortLabel)")
-                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(colorFor(cue.category))
+                    Text(cue.shortLabel)
+                        .font(.caption2.weight(.semibold))
                         .lineLimit(1)
+                    Spacer(minLength: 2)
+                    Text(entry.live.primaryCue != nil ? "NOW" : TimezoneMath.formatTime(cue.startDate, in: cue.contextTimeZone))
+                        .font(.caption2.monospaced())
+                        .foregroundStyle(.secondary)
                 }
-                Text(TimezoneMath.formatTime(next.startDate, in: next.contextTimeZone))
-                    .font(.caption2.monospaced())
-                    .foregroundStyle(.secondary)
             }
         }
         .containerBackground(.fill.tertiary, for: .widget)
     }
 
     private var mediumView: some View {
-        HStack(spacing: 12) {
-            // Left: Active Now
-            VStack(alignment: .leading, spacing: 6) {
+        let primary = entry.live.primaryCue
+        let next = entry.live.upcomingSteps.first
+        let rel = entry.snapshot.relativeHourFromCbtMin(at: entry.date)
+        let relStr = String(format: "%+.1fh", rel)
+
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
                 Text("\(entry.snapshot.originIata) → \(entry.snapshot.destinationIata)")
-                    .font(.caption2.monospaced().weight(.bold))
+                    .font(.caption.monospaced().weight(.bold))
+                Text("· \(entry.snapshot.strategyBadge)")
+                    .font(.caption2)
                     .foregroundStyle(.secondary)
-                if let primary = entry.live.primaryCue {
-                    Label(primary.shortLabel, systemImage: primary.category.sfSymbol)
-                        .font(.headline)
-                        .foregroundStyle(colorFor(primary.category))
-                    Text(primary.guidance)
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(3)
-                } else {
-                    Text(entry.snapshot.strategyBadge)
-                        .font(.headline)
+                    .lineLimit(1)
+                Spacer()
+                HStack(spacing: 4) {
+                    Circle().fill(.cyan).frame(width: 6, height: 6)
+                    Text("NOW \(TimezoneMath.formatTime(entry.date, in: entry.snapshot.destinationTimeZone))")
+                        .font(.caption2.monospaced().weight(.semibold))
+                        .foregroundStyle(.cyan)
                 }
-                Spacer(minLength: 0)
-                Text("Adapted \(entry.snapshot.adaptationPercent)% · CBTmin \(entry.snapshot.cbtMinDestLabel)")
+            }
+
+            LightPRCCurveView(
+                snapshot: entry.snapshot,
+                now: entry.date,
+                compact: false,
+                showFooterLabels: true
+            )
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            HStack(spacing: 10) {
+                if let primary {
+                    Label("NOW: \(primary.shortLabel)", systemImage: primary.category.sfSymbol)
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(colorFor(primary.category))
+                        .lineLimit(1)
+                } else if let next {
+                    Label("Next: \(next.shortLabel) \(TimezoneMath.formatTime(next.startDate, in: next.contextTimeZone))", systemImage: next.category.sfSymbol)
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(colorFor(next.category))
+                        .lineLimit(1)
+                }
+                Spacer()
+                Text("CBT \(relStr) · \(entry.snapshot.adaptationPercent)%")
                     .font(.caption2.monospaced())
                     .foregroundStyle(.secondary)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-
-            Divider()
-
-            // Right: Next 3 Adjustment Steps
-            VStack(alignment: .leading, spacing: 6) {
-                Text("NEXT STEPS")
-                    .font(.caption2.weight(.bold))
-                    .foregroundStyle(.secondary)
-                ForEach(entry.live.upcomingSteps.prefix(3)) { step in
-                    HStack(spacing: 6) {
-                        Image(systemName: step.category.sfSymbol)
-                            .font(.caption)
-                            .foregroundStyle(colorFor(step.category))
-                            .frame(width: 14)
-                        Text(step.shortLabel)
-                            .font(.caption.weight(.medium))
-                            .lineLimit(1)
-                        Spacer(minLength: 2)
-                        Text(TimezoneMath.formatTime(step.startDate, in: step.contextTimeZone))
-                            .font(.caption2.monospaced())
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                Spacer(minLength: 0)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .containerBackground(.fill.tertiary, for: .widget)
     }
 
     private var lockScreenRectangular: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            if let primary = entry.live.primaryCue {
-                Label("NOW: \(primary.shortLabel)", systemImage: primary.category.sfSymbol)
-                    .font(.caption.weight(.bold))
-                    .lineLimit(1)
-            }
-            ForEach(entry.live.upcomingSteps.prefix(2)) { step in
-                HStack(spacing: 4) {
-                    Image(systemName: step.category.sfSymbol)
-                        .font(.caption2)
-                    Text(step.shortLabel)
-                        .font(.caption2)
+        let cue = entry.live.primaryCue ?? entry.live.upcomingSteps.first
+        return VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 4) {
+                Text("\(entry.snapshot.originIata)→\(entry.snapshot.destinationIata)")
+                    .font(.caption2.monospaced().weight(.bold))
+                if let cue {
+                    Text("· \(cue.shortLabel)")
+                        .font(.caption2.weight(.semibold))
                         .lineLimit(1)
-                    Spacer(minLength: 2)
-                    Text(TimezoneMath.formatTime(step.startDate, in: step.contextTimeZone))
-                        .font(.caption2.monospaced())
                 }
+                Spacer()
+                Text("\(entry.snapshot.adaptationPercent)%")
+                    .font(.caption2.monospaced())
             }
+
+            LightPRCCurveView(
+                snapshot: entry.snapshot,
+                now: entry.date,
+                compact: true,
+                showFooterLabels: false
+            )
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .containerBackground(.clear, for: .widget)
     }
@@ -223,11 +253,15 @@ struct JetlagIOSWidget: Widget {
     let kind: String = "JetlagIOSWidget"
 
     var body: some WidgetConfiguration {
-        StaticConfiguration(kind: kind, provider: JetlagIOSTimelineProvider()) { entry in
+        AppIntentConfiguration(
+            kind: kind,
+            intent: SelectJetlagRouteIntent.self,
+            provider: JetlagIOSTimelineProvider()
+        ) { entry in
             JetlagIOSWidgetView(entry: entry)
         }
-        .configurationDisplayName("Jetlag Terminator")
-        .description("See your active circadian cue and next adjustment steps at a glance.")
+        .configurationDisplayName("Circadian Phase Curve")
+        .description("Live circadian phase curve with current time line and optimal light windows.")
         .supportedFamilies([.systemSmall, .systemMedium, .accessoryRectangular, .accessoryCircular])
     }
 }

@@ -38,10 +38,15 @@ final class WatchStore: NSObject, WCSessionDelegate {
             tripName: snapshot.tripName,
             originIata: snapshot.originIata,
             destinationIata: snapshot.destinationIata,
+            destinationTimeZoneIdentifier: snapshot.destinationTimeZoneIdentifier,
+            chosenDirection: snapshot.chosenDirection,
             strategyBadge: snapshot.strategyBadge,
             adaptationPercent: snapshot.adaptationPercent,
+            cbtMinDestHour: snapshot.cbtMinDestHour,
+            targetCbtMinDestHour: snapshot.targetCbtMinDestHour,
             cbtMinDestLabel: snapshot.cbtMinDestLabel,
             remainingShiftHours: snapshot.remainingShiftHours,
+            phaseSeries: snapshot.phaseSeries,
             cues: snapshot.cues,
             completedCueIds: ids
         )

@@ -435,29 +435,76 @@ public struct LiveCircadianState: Equatable, Sendable {
     public let adaptationPercent: Int
 }
 
+/// Compact per-day phase marker for rendering the CBTmin/DLMO trajectory in Widgets & Apple Watch.
+public struct PhaseCurveDaySample: Codable, Equatable, Sendable, Identifiable {
+    public var id: Int { dayIndex }
+    public let dayIndex: Int
+    public let dayLabel: String
+    public let date: Date
+    public let cbtMinDestHour: Double
+    public let dlmoDestHour: Double
+    public let targetCbtMinDestHour: Double
+    public let adaptationPercent: Int
+    public let isTravelDay: Bool
+
+    public init(
+        dayIndex: Int,
+        dayLabel: String,
+        date: Date,
+        cbtMinDestHour: Double,
+        dlmoDestHour: Double,
+        targetCbtMinDestHour: Double,
+        adaptationPercent: Int,
+        isTravelDay: Bool
+    ) {
+        self.dayIndex = dayIndex
+        self.dayLabel = dayLabel
+        self.date = date
+        self.cbtMinDestHour = cbtMinDestHour
+        self.dlmoDestHour = dlmoDestHour
+        self.targetCbtMinDestHour = targetCbtMinDestHour
+        self.adaptationPercent = adaptationPercent
+        self.isTravelDay = isTravelDay
+    }
+}
+
 /// Compact snapshot synced to App Group UserDefaults & WatchConnectivity for Widgets & Apple Watch.
 public struct WidgetSnapshot: Codable, Equatable, Sendable {
     public let updatedAt: Date
     public let tripName: String
     public let originIata: String
     public let destinationIata: String
+    public let destinationTimeZoneIdentifier: String
+    public let chosenDirection: ShiftDirection
     public let strategyBadge: String
     public let adaptationPercent: Int
+    public let cbtMinDestHour: Double
+    public let targetCbtMinDestHour: Double
     public let cbtMinDestLabel: String
     public let remainingShiftHours: Double
+    public let phaseSeries: [PhaseCurveDaySample]
     /// Next 48 hours of cues so WidgetKit TimelineProviders can schedule exact per-minute transitions
     public let cues: [CircadianCue]
     public let completedCueIds: [String]
+
+    public var destinationTimeZone: TimeZone {
+        TimeZone(identifier: destinationTimeZoneIdentifier) ?? .gmt
+    }
 
     public init(
         updatedAt: Date,
         tripName: String,
         originIata: String,
         destinationIata: String,
+        destinationTimeZoneIdentifier: String = "UTC",
+        chosenDirection: ShiftDirection = .advance,
         strategyBadge: String,
         adaptationPercent: Int,
+        cbtMinDestHour: Double = 4.5,
+        targetCbtMinDestHour: Double = 4.5,
         cbtMinDestLabel: String,
         remainingShiftHours: Double,
+        phaseSeries: [PhaseCurveDaySample] = [],
         cues: [CircadianCue],
         completedCueIds: [String]
     ) {
@@ -465,12 +512,72 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
         self.tripName = tripName
         self.originIata = originIata
         self.destinationIata = destinationIata
+        self.destinationTimeZoneIdentifier = destinationTimeZoneIdentifier
+        self.chosenDirection = chosenDirection
         self.strategyBadge = strategyBadge
         self.adaptationPercent = adaptationPercent
+        self.cbtMinDestHour = cbtMinDestHour
+        self.targetCbtMinDestHour = targetCbtMinDestHour
         self.cbtMinDestLabel = cbtMinDestLabel
         self.remainingShiftHours = remainingShiftHours
+        self.phaseSeries = phaseSeries
         self.cues = cues
         self.completedCueIds = completedCueIds
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case updatedAt, tripName, originIata, destinationIata, destinationTimeZoneIdentifier
+        case chosenDirection, strategyBadge, adaptationPercent
+        case cbtMinDestHour, targetCbtMinDestHour, cbtMinDestLabel, remainingShiftHours
+        case phaseSeries, cues, completedCueIds
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        updatedAt = try c.decode(Date.self, forKey: .updatedAt)
+        tripName = try c.decode(String.self, forKey: .tripName)
+        originIata = try c.decode(String.self, forKey: .originIata)
+        destinationIata = try c.decode(String.self, forKey: .destinationIata)
+        destinationTimeZoneIdentifier = try c.decodeIfPresent(String.self, forKey: .destinationTimeZoneIdentifier) ?? "UTC"
+        chosenDirection = try c.decodeIfPresent(ShiftDirection.self, forKey: .chosenDirection) ?? .advance
+        strategyBadge = try c.decode(String.self, forKey: .strategyBadge)
+        adaptationPercent = try c.decode(Int.self, forKey: .adaptationPercent)
+        cbtMinDestHour = try c.decodeIfPresent(Double.self, forKey: .cbtMinDestHour) ?? 4.5
+        targetCbtMinDestHour = try c.decodeIfPresent(Double.self, forKey: .targetCbtMinDestHour) ?? 4.5
+        cbtMinDestLabel = try c.decode(String.self, forKey: .cbtMinDestLabel)
+        remainingShiftHours = try c.decode(Double.self, forKey: .remainingShiftHours)
+        phaseSeries = try c.decodeIfPresent([PhaseCurveDaySample].self, forKey: .phaseSeries) ?? []
+        cues = try c.decode([CircadianCue].self, forKey: .cues)
+        completedCueIds = try c.decode([String].self, forKey: .completedCueIds)
+    }
+
+    /// Signed hours relative to today's CBTmin in [-12, +12) for positioning the live NOW vertical line on the PRC curve.
+    public func relativeHourFromCbtMin(at date: Date) -> Double {
+        let activeCbt = activeCbtMinDestHour(at: date)
+        let destHour = TimezoneMath.fractionalHour(of: date, in: destinationTimeZone)
+        var rel = destHour - activeCbt
+        while rel >= 12.0 { rel -= 24.0 }
+        while rel < -12.0 { rel += 24.0 }
+        return rel
+    }
+
+    public func activeCbtMinDestHour(at date: Date) -> Double {
+        guard !phaseSeries.isEmpty else { return cbtMinDestHour }
+        // Nearest sample in phaseSeries to `date`
+        if let nearest = phaseSeries.min(by: { abs($0.date.timeIntervalSince(date)) < abs($1.date.timeIntervalSince(date)) }) {
+            return nearest.cbtMinDestHour
+        }
+        return cbtMinDestHour
+    }
+
+    /// Fractional position [0, 1] of `date` across the multi-day phase trajectory.
+    public func tripProgressFraction(at date: Date) -> Double {
+        guard let first = phaseSeries.first, let last = phaseSeries.last,
+              last.date > first.date
+        else { return 0.0 }
+        let span = last.date.timeIntervalSince(first.date)
+        let raw = date.timeIntervalSince(first.date) / span
+        return min(1.0, max(0.0, raw))
     }
 
     public func liveState(at date: Date) -> LiveCircadianState {

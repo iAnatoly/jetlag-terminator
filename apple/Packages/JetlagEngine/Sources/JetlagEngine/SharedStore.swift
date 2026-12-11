@@ -102,6 +102,26 @@ public enum SharedStore {
         )
     }
 
+    public static func loadSnapshot(presetId: String?, now: Date = Date()) -> WidgetSnapshot {
+        guard let presetId, !presetId.isEmpty,
+              let preset = AirportCatalog.presets.first(where: { $0.id == presetId })
+        else {
+            return loadSnapshot(now: now)
+        }
+        let trip = preset.build(now)
+        let plan = CircadianEngine.generateProtocol(
+            trip: trip,
+            profile: .default,
+            deviations: [],
+            now: now
+        )
+        return CircadianEngine.buildWidgetSnapshot(
+            from: plan,
+            completedCueIds: [],
+            now: now
+        )
+    }
+
     public static func encodeSnapshotPayload(_ snapshot: WidgetSnapshot) -> Data? {
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601

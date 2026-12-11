@@ -492,15 +492,38 @@ public enum CircadianEngine {
         let relevant = plan.allCues.filter { $0.endDate >= windowStart && $0.startDate <= windowEnd }
         let cuesForWidget = relevant.isEmpty ? Array(plan.allCues.prefix(18)) : Array(relevant.prefix(24))
 
+        let destTz = plan.destinationAirport.timeZone
+        let phaseSeries: [PhaseCurveDaySample] = plan.days.map { d in
+            let anchorDate = TimezoneMath.zonedDateAndHour(d.dateStr, hour: 12.0, in: destTz)
+            return PhaseCurveDaySample(
+                dayIndex: d.dayIndex,
+                dayLabel: d.phase.dayLabel,
+                date: anchorDate,
+                cbtMinDestHour: d.phase.cbtMinDestHour,
+                dlmoDestHour: d.phase.dlmoDestHour,
+                targetCbtMinDestHour: d.phase.targetCbtMinDestHour,
+                adaptationPercent: d.phase.adaptationPercent,
+                isTravelDay: d.phase.isTravelDay
+            )
+        }
+
+        let activeCbt = day?.phase.cbtMinDestHour ?? 4.5
+        let targetCbt = day?.phase.targetCbtMinDestHour ?? activeCbt
+
         return WidgetSnapshot(
             updatedAt: now,
             tripName: plan.trip.name,
             originIata: plan.originAirport.iata,
             destinationIata: plan.destinationAirport.iata,
+            destinationTimeZoneIdentifier: plan.destinationAirport.timeZoneIdentifier,
+            chosenDirection: plan.direction.chosenDirection,
             strategyBadge: badge,
             adaptationPercent: day?.phase.adaptationPercent ?? 0,
-            cbtMinDestLabel: TimezoneMath.formatFractionalHour(day?.phase.cbtMinDestHour ?? 4.5),
+            cbtMinDestHour: activeCbt,
+            targetCbtMinDestHour: targetCbt,
+            cbtMinDestLabel: TimezoneMath.formatFractionalHour(activeCbt),
             remainingShiftHours: day?.phase.remainingShiftHours ?? 0,
+            phaseSeries: phaseSeries,
             cues: cuesForWidget,
             completedCueIds: completedCueIds
         )

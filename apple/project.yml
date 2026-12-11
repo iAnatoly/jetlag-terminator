@@ -28,6 +28,7 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.toly.jetlagterminator
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         INFOPLIST_KEY_CFBundleDisplayName: Jetlag Terminator
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: true
         INFOPLIST_KEY_UILaunchScreen_Generation: true
@@ -71,6 +72,7 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.toly.jetlagterminator.watchkitapp
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         GENERATE_INFOPLIST_FILE: true
         INFOPLIST_KEY_CFBundleDisplayName: Jetlag Terminator
         INFOPLIST_KEY_WKCompanionAppBundleIdentifier: dev.toly.jetlagterminator
@@ -90,7 +92,7 @@ targets:
     info:
       path: Apps/WatchWidget/Info.plist
       properties:
-        CFBundleDisplayName: Next Steps
+        CFBundleDisplayName: Phase Curve
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         NSExtension:
@@ -100,3 +102,21 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: dev.toly.jetlagterminator.watchkitapp.widgets
     dependencies:
       - package: JetlagEngine
+
+schemes:
+  JetlagTerminator:
+    build:
+      targets:
+        JetlagTerminator: all
+        JetlagTerminatorWidgets: all
+        JetlagTerminatorWatch: all
+        JetlagTerminatorWatchWidgets: all
+    run:
+      config: Debug
+  JetlagTerminatorWatch:
+    build:
+      targets:
+        JetlagTerminatorWatch: all
+        JetlagTerminatorWatchWidgets: all
+    run:
+      config: Debug
